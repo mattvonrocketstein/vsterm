@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Stop a variant's sandbox instance (clean — separate instance, so killing its main
+# process leaves no "window terminated" dialog). Usage:
+#   stop [--soft|--hard] <variant>   -> stop ~/.vscode-terminal-<variant>
+#   stop [--soft|--hard]             -> stop ALL managed sandboxes (~/.vscode-terminal-*)
+#
+# Kill mode (default: SOFT — never loses state):
+#   soft  SIGTERM the MAIN process only, then wait for a clean exit (≤15s) before any SIGKILL —
+#         lets VS Code FLUSH its state to disk. The safe default for every stop.
+#   hard  SIGTERM all pids, 1s, then SIGKILL — fast; for callers that are about to DELETE the
+#         sandbox (destroy/remove), where flushing state would just be wasted I/O.
+# Never matches the legacy ~/.vscode-terminal (no trailing dash) or other editors.
+set -euo pipefail
+
+MODE=soft
+case "${1:-}" in
+  --soft) MODE=soft; shift ;;
+  --hard) MODE=hard; shift ;;
+esac
+V="${1:-}"
+
+stop_one() {  # returns 0 if it killed something, 1 if nothing was running
+  local name="$1" pat pids m i main
+  pat="--user-data-dir=$HOME/.vscode-terminal-$name "
+  pids="$(pgrep -f -- "$pat" || true)"
+  [ -z "$pids" ] && return 1
+  m="$MODE"
+  echo "stop: $name ($m kill) — $(echo "$pids" | tr '\n' ' ')"
+  if [ "$m" = soft ]; then
+    # SIGTERM the MAIN process only (from code.lock) so it orchestrates a clean shutdown and
+    # FLUSHES window/editor state to disk. Signalling the renderer/helpers directly (kill $pids)
+    # aborts that save — which is why a soft stop must NOT blanket-kill.
+    main="$(cat "$HOME/.vscode-terminal-$name/code.lock" 2>/dev/null || true)"
+    if [ -n "$main" ]; then kill -TERM "$main" 2>/dev/null || true
+    else kill -TERM $pids 2>/dev/null || true; fi
+    for i in $(seq 1 30); do                       # wait up to 15s for a clean exit
+      pids="$(pgrep -f -- "$pat" || true)"
+      [ -z "$pids" ] && return 0
+      sleep 0.5
+    done
+  else
+    kill $pids 2>/dev/null || true                 # hard: drop the whole instance now
+    sleep 1
+  fi
+  pids="$(pgrep -f -- "$pat" || true)"
+  [ -n "$pids" ] && kill -9 $pids 2>/dev/null || true
+  return 0
+}
+
+killed=1
+if [ -n "$V" ]; then
+  stop_one "$V" && killed=0 || true
+  [ "$killed" = 0 ] || echo "stop: nothing running for '$V'"
+else
+  for d in "$HOME"/.vscode-terminal-*; do
+    [ -d "$d" ] || continue
+    stop_one "${d##*/.vscode-terminal-}" && killed=0 || true
+  done
+  [ "$killed" = 0 ] || echo "stop: nothing running for 'all managed'"
+fi
+[ "$killed" = 0 ] && echo "stop: done" || true

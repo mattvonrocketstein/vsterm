@@ -1,0 +1,46 @@
+# Builtin extensions disabled in this sandbox. bin/launch passes each as
+# `--disable-extension <id>` (per-launch; does NOT modify the global install).
+# Leaner footprint + faster startup for a pure terminal app. CLI git/node/etc.
+# still work — this only disables the in-editor extensions. # comments + blanks ignored.
+
+# --- startup-cost: activate on '*' / onStartupFinished (repo scans, providers) ---
+vscode.git
+vscode.git-base
+vscode.github
+vscode.github-authentication
+vscode.microsoft-authentication
+vscode.merge-conflict
+vscode.debug-auto-launch
+vscode.emmet
+vscode.tunnel-forwarding
+
+# --- task providers (scan the workspace for tasks) ---
+vscode.npm
+vscode.grunt
+vscode.gulp
+vscode.jake
+
+# --- language features / servers (not needed when not editing files here) ---
+vscode.typescript-language-features
+vscode.html-language-features
+vscode.css-language-features
+vscode.markdown-language-features
+vscode.markdown-math
+vscode.php-language-features
+
+# --- debuggers ---
+ms-vscode.js-debug
+ms-vscode.js-debug-companion
+ms-vscode.vscode-js-profile-table
+
+# --- misc unused ---
+vscode.docker
+vscode.ipynb
+vscode.notebook-renderers
+vscode.media-preview
+vscode.simple-browser
+vscode.references-view
+
+# Kept on purpose: vscode.json-language-features + vscode.configuration-editing
+# (so settings.json / tasks.json still get validation/intellisense if you edit them here),
+# language grammars (syntax highlighting), and themes.

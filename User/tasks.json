@@ -1,0 +1,8 @@
+{
+    // Boot automation now lives in the generated per-workspace .code-workspace files
+    // (see bin/build-variants + variants/variants.json) so it can differ per variant.
+    // This user-level tasks file is intentionally EMPTY: a folderOpen task here would
+    // fire for EVERY workspace opened in the profile, which would clobber per-variant boots.
+    "version": "2.0.0",
+    "tasks": []
+}

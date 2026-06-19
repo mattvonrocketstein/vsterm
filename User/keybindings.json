@@ -1,0 +1,54 @@
+[
+  {
+      "key": "ctrl+t",
+      "command": "workbench.action.createTerminalEditor"
+    },
+    // ctrl+1..4 select quadrants in READING order. The 2x2 editor groups are
+    // numbered column-major (1=NW 2=SW 3=NE 4=SE), so we remap 2<->3 to get
+    // 1=NW 2=NE 3=SW 4=SE.
+    { "key": "ctrl+1", "command": "workbench.action.focusFirstEditorGroup" },   // NW
+    { "key": "ctrl+2", "command": "workbench.action.focusThirdEditorGroup" },   // NE
+    { "key": "ctrl+3", "command": "workbench.action.focusSecondEditorGroup" },  // SW
+    { "key": "ctrl+4", "command": "workbench.action.focusFourthEditorGroup" },  // SE
+    {
+      "key": "ctrl+shift+up",
+      "command": "workbench.action.increaseViewSize",
+      "when": "terminalEditorFocus"
+    },
+    {
+      "key": "ctrl+shift+down",
+      "command": "workbench.action.decreaseViewSize",
+      "when": "terminalEditorFocus"
+    },
+    {
+      "key": "ctrl+v",
+      "command": "workbench.action.terminal.sendSequence",
+      "args": { "text": "\u0016" },
+      // "when": "terminalFocus"
+    },
+    {
+      "key": "ctrl+k",
+      "command": "workbench.action.terminal.sendSequence",
+      "args": { "text": "\u000b" },
+    },{
+      "key": "ctrl+e",
+      "command": "workbench.action.terminal.sendSequence",
+      "args": { "text": "\u0005" },
+      "when": "terminalFocus"
+    },
+    {
+      "key": "ctrl+shift+left",
+      "command": "workbench.action.previousEditor"
+    },{
+      "key": "ctrl+shift+right",
+      "command": "workbench.action.nextEditor"
+    }
+    // {
+    //   "key": "ctrl+shift+right",
+    //   "command": "workbench.action.terminal.focusNextPane",
+    // },
+    // {
+    //   "key": "ctrl+shift+left",
+    //   "command": "workbench.action.terminal.focusPreviousPane",
+    // }
+]

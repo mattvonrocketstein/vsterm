@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Bootstrap + launch a variant in its OWN sandbox (separate VS Code instance).
+# Usage: launch <variant> [extra code args...]
+#
+#   sandbox        = ~/.vscode-terminal-<variant>   (the --user-data-dir)
+#   shared config  = symlinked from codeman/User    (single source of truth)
+#   shared exts    = codeman/extensions             (--extensions-dir)
+#
+# Deterministic variants: boot rebuilds the layout every launch (reset-state first).
+# persist:true variants: the boot SEEDS the layout on first launch; afterwards we
+#   serve a boot-stripped workspace and skip reset-state, so your hand-edited layout
+#   is restored (terminals revived) instead of rebuilt. Re-seed with `make destroy/<v>`
+#   or `make reseed/<v>`.
+set -euo pipefail
+
+CODEMAN="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+V="${1:?usage: launch <variant>}"; shift || true
+
+# Colored status output: route through codeman.console (rich) via the venv python when it
+# exists; fall back to plain printf otherwise.  say <style> <message…>
+PY="$CODEMAN/.venv/bin/python"
+say() {
+  local style="$1"; shift
+  if [ -x "$PY" ]; then
+    PYTHONPATH="$CODEMAN" "$PY" -m codeman.console "$style" "$*"
+  else
+    printf '%s\n' "$*"
+  fi
+}
+
+ws_rel="$("$CODEMAN/bin/build-variants" --out "$V")"
+[ -n "$ws_rel" ] || { say bad "launch: unknown variant '$V' (see variants/variants.json)" >&2; exit 1; }
+WS_SRC="$CODEMAN/$ws_rel"
+[ -f "$WS_SRC" ] || { say bad "launch: $WS_SRC missing — run 'make build'" >&2; exit 1; }
+
+SANDBOX="$HOME/.vscode-terminal-$V"
+EXTDIR="$CODEMAN/extensions"
+
+# Already running? VS Code is single-instance per --user-data-dir, so we can't open a
+# second copy — log it and bring the existing window to the foreground instead.
+if [ -f "$SANDBOX/code.lock" ]; then
+  rp="$(cat "$SANDBOX/code.lock" 2>/dev/null || true)"
+  if [ -n "$rp" ] && kill -0 "$rp" 2>/dev/null \
+     && tr '\0' ' ' < "/proc/$rp/cmdline" 2>/dev/null | grep -q -- "--user-data-dir=$SANDBOX "; then
+    say warn "launch: '$V' already running (pid $rp) — focusing it"
+    root="$(basename "$ws_rel" .code-workspace)"
+    focused=0
+    if command -v xdotool >/dev/null; then
+      export DISPLAY="${DISPLAY:-:0}"
+      # raise + focus the variant's window (EWMH activate — works under focus-stealing prevention)
+      for w in $(xdotool search --class code 2>/dev/null); do
+        [ "$(xdotool getwindowpid "$w" 2>/dev/null)" = "$rp" ] || continue
+        case "$(xdotool getwindowname "$w" 2>/dev/null)" in
+          *"$root (Workspace)") xdotool windowactivate "$w" 2>/dev/null && focused=1 && break ;;
+        esac
+      done
+    fi
+    if [ "$focused" = 0 ]; then
+      # no matching window (e.g. it was closed) — reopen it in the running instance
+      focus_ws="$CODEMAN/$ws_rel"
+      [ -f "$SANDBOX/$(basename "$ws_rel")" ] && focus_ws="$SANDBOX/$(basename "$ws_rel")"
+      exec code --user-data-dir="$SANDBOX" --extensions-dir="$EXTDIR" "$focus_ws"
+    fi
+    exit 0
+  fi
+fi
+
+mkdir -p "$SANDBOX/User" "$EXTDIR"
+
+# make the codeman-automation extension available in the shared extensions dir
+[ -d "$CODEMAN/extension" ] && ln -sfn "$CODEMAN/extension" "$EXTDIR/codeman-automation"
+
+# bootstrap: symlink shared default-profile config from codeman (single source)
+for f in settings.json keybindings.json tasks.json snippets; do
+  src="$CODEMAN/User/$f"
+  [ -e "$src" ] || continue
+  dst="$SANDBOX/User/$f"
+  rm -rf "$dst"
+  ln -s "$src" "$dst"
+done
+
+# ensure the variant's terminal cwd exists
+cwd="$("$CODEMAN/bin/build-variants" --cwd "$V")"
+[ -n "$cwd" ] && mkdir -p "$cwd" || true
+
+# choose the workspace to open + decide whether to wipe layout state
+if [ "$("$CODEMAN/bin/build-variants" --persist "$V")" = "true" ]; then
+  WS="$SANDBOX/$(basename "$ws_rel")"     # constant path => stable workspace identity
+  seeded="$SANDBOX/.codeman-seeded"
+  if [ -e "$seeded" ]; then
+    say info "launch: persist '$V' — restoring saved layout (boot stripped, no reset)"
+    "$CODEMAN/bin/build-variants" --noboot "$V" > "$WS"
+  else
+    say good "launch: persist '$V' first run — seeding layout from recipe"
+    cp "$WS_SRC" "$WS"
+    "$CODEMAN/bin/reset-state" "$SANDBOX"
+    touch "$seeded"
+  fi
+else
+  WS="$WS_SRC"
+  "$CODEMAN/bin/reset-state" "$SANDBOX"
+fi
+
+"$CODEMAN/bin/seed-state" "$SANDBOX" || say warn "launch: seed-state failed (continuing)" >&2
+
+# disable unneeded builtins for a leaner instance (per-launch; never touches global)
+disable_args=()
+DLIST="$CODEMAN/extensions-disabled.txt"
+if [ -f "$DLIST" ]; then
+  while IFS= read -r line; do
+    id="${line%%#*}"; id="${id//[[:space:]]/}"
+    [ -z "$id" ] && continue
+    disable_args+=( --disable-extension "$id" )
+  done < "$DLIST"
+fi
+
+say good "launch: starting '$V' → $SANDBOX"
+exec code \
+  --user-data-dir="$SANDBOX" \
+  --extensions-dir="$EXTDIR" \
+  "${disable_args[@]}" \
+  "$WS" \
+  "$@"

@@ -1,0 +1,32 @@
+{
+  "name": "codeman-automation",
+  "displayName": "codeman automation",
+  "description": "Run per-tab startup commands and focus terminals by name (codeman-managed).",
+  "publisher": "codeman",
+  "version": "0.1.0",
+  "engines": { "vscode": "^1.80.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      { "command": "codeman.focusTerminal", "title": "codeman: Focus Terminal by Name" },
+      { "command": "codeman.runAutomation", "title": "codeman: Run Startup Automation" },
+      { "command": "codeman.runProcessCompose", "title": "codeman: Re-run process-compose in automation tab" }
+    ],
+    "configuration": {
+      "title": "codeman",
+      "properties": {
+        "codeman.automation": {
+          "type": "object",
+          "default": {},
+          "markdownDescription": "Map of terminal tab name → array of shell commands to run in that named terminal on startup. Set per-variant in variants.json; codeman injects it into the workspace settings."
+        },
+        "codeman.automationFocus": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Terminal name to focus after all startup automation has run."
+        }
+      }
+    }
+  }
+}

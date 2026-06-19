@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "codeman"
+version = "0.1.0"
+description = "VS Code sandbox manager / launcher / bootstrapper"
+readme = "README.md"
+requires-python = ">=3.8"
+# Runtime deps. (The only SQL the scripts use is `sqlite3`, which ships in the Python
+# standard library — nothing to pip-install for it.) `rich` drives colored output/logging.
+dependencies = ["rich>=13", "json5>=0.9"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "tox>=4"]
+
+[project.scripts]
+codeman-logs = "codeman.logs:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["codeman"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

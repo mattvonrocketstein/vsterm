@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Variant operations behind the copy/ move/ snap/ freeze/ thaw make targets.
+
+  variant-op copy   <src> <dest>           # duplicate the DEFINITION (no capture, no stop)
+  variant-op move   <src> <dest>           # rename (entry + sandbox + workspace)
+  variant-op snap   <src> [dest] [--force] # capture src's CURRENT live layout (any state)
+  variant-op freeze <src> [dest] [--force] # thawed -> frozen (transition; errors if frozen)
+  variant-op thaw   <src> [dest]           # frozen -> thawed (in place, or to a new dest)
+
+frozen = reverts to its layout every launch (non-persist); thawed = persist (sticks).
+copy duplicates the STORED layout; snap re-reads the live window. Both freeze and snap
+produce a `captured` (frozen) recipe — freeze also flips persist off; snap just refreshes.
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HERE)
+from codeman import ops, scaffold  # noqa: E402
+from codeman.capture import capture_from_sandbox  # noqa: E402
+from codeman.config import load as load_config, loads  # noqa: E402
+
+SRC_FILE = os.path.join(HERE, "variants", "variants.json")
+NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _say(style, msg):
+    try:
+        from codeman.console import console
+
+        console.print(msg, style=style, markup=False, highlight=False)
+    except Exception:  # pragma: no cover
+        print(msg)
+
+
+def _die(msg):
+    _say("bad", msg)
+    sys.exit(1)
+
+
+def _running(sandbox):
+    try:
+        pid = int(open(os.path.join(sandbox, "code.lock")).read().strip())
+        os.kill(pid, 0)
+        return pid
+    except Exception:
+        return None
+
+
+def _write(text):
+    try:
+        loads(text)  # never persist a file we just broke
+    except Exception as e:
+        _die(f"aborting — config did not parse ({e})")
+    with open(SRC_FILE, "w") as f:
+        f.write(text)
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="variant-op")
+    ap.add_argument("op", choices=["copy", "move", "remove", "snap", "freeze", "thaw"])
+    ap.add_argument("src")
+    ap.add_argument("dest", nargs="?")
+    ap.add_argument("--force", action="store_true",
+                    help="freeze: capture the on-disk layout WITHOUT auto-stopping a running source")
+    a = ap.parse_args()
+
+    for nm in [a.src] + ([a.dest] if a.dest else []):
+        if not NAME_RE.match(nm):
+            _die(f"{a.op}: invalid variant name '{nm}' (use [A-Za-z0-9._-])")
+
+    variants = load_config(SRC_FILE)["variants"]
+    by_name = {v.get("name"): v for v in variants}
+    src = by_name.get(a.src)
+    if src is None:
+        _die(f"{a.op}: unknown variant '{a.src}' — create it first (make create/{a.src})")
+
+    in_place = a.dest is None or a.dest == a.src
+    dest_name = a.src if in_place else a.dest
+    if not in_place and a.dest in by_name:
+        _die(f"{a.op}: '{a.dest}' already exists — remove it first (make remove/{a.dest})")
+
+    text = open(SRC_FILE).read()
+
+    if a.op == "remove":
+        sandbox = os.path.expanduser(f"~/.vscode-terminal-{a.src}")
+        _write(scaffold.remove_variant(text, a.src))
+        old_ws = os.path.join(HERE, "workspaces", f"{a.src}.code-workspace")
+        if os.path.exists(old_ws):
+            os.remove(old_ws)
+        # the definition is gone, so the sandbox is just an orphan — hard-stop + drop it
+        try:
+            subprocess.run([os.path.join(HERE, "bin", "stop"), "--hard", a.src],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+        shutil.rmtree(sandbox, ignore_errors=True)
+        _say("good", f"remove: deleted variant '{a.src}' (entry + workspace + sandbox)")
+        return
+
+    if a.op == "copy":
+        if a.dest is None:
+            _die("copy: needs a destination (copy/<src>/<dest>)")
+        if a.dest == a.src:
+            _die(f"copy: '{a.dest}' already exists — remove it first (make remove/{a.dest})")
+        _write(scaffold.add_variant(text, ops.copied_entry(src, a.dest)))
+        _say("good", f"copy: '{a.src}' -> '{a.dest}'")
+
+    elif a.op == "move":
+        if a.dest is None:
+            _die("move: needs a destination (move/<src>/<dest>)")
+        if a.dest == a.src:
+            _die(f"move: source and destination are the same ('{a.src}')")
+        src_sb = os.path.expanduser(f"~/.vscode-terminal-{a.src}")
+        pid = _running(src_sb)
+        if pid:
+            _die(f"move: '{a.src}' is running (pid {pid}) — stop it first: make stop/{a.src}")
+        # rename the entry in place (preserves its position + surrounding comments)
+        _write(scaffold.replace_variant(text, a.src, ops.copied_entry(src, a.dest)))
+        old_ws = os.path.join(HERE, "workspaces", f"{a.src}.code-workspace")
+        if os.path.exists(old_ws):
+            os.remove(old_ws)  # regenerated as <dest> by the following build
+        dst_sb = os.path.expanduser(f"~/.vscode-terminal-{a.dest}")
+        if os.path.isdir(src_sb):
+            if os.path.exists(dst_sb):
+                _say("warn", f"move: a sandbox for '{a.dest}' already exists — left '{a.src}' "
+                             f"sandbox in place (make destroy/{a.src} to remove)")
+            else:
+                shutil.move(src_sb, dst_sb)
+                # persist layout is keyed to the workspace path (which changed) -> re-seed
+                try:
+                    os.remove(os.path.join(dst_sb, ".codeman-seeded"))
+                except OSError:
+                    pass
+        _say("good", f"move: '{a.src}' -> '{a.dest}'")
+
+    elif a.op == "snap":
+        # capture the CURRENT live layout of any variant (frozen or thawed) into a captured
+        # recipe — in place (refresh its snapshot) or to a new dest.
+        sandbox = os.path.expanduser(f"~/.vscode-terminal-{a.src}")
+        pid = _running(sandbox)
+        if pid and not a.force:
+            _say("warn", f"snap: stopping running '{a.src}' (pid {pid}) to capture its current layout…")
+            subprocess.run([os.path.join(HERE, "bin", "stop"), "--soft", a.src],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            editor_layout, groups = capture_from_sandbox(sandbox)
+        except Exception as e:
+            _die(f"snap: could not capture layout — {e}")
+        new = ops.frozen_entry(src, dest_name, editor_layout, groups)
+        if in_place:
+            _write(scaffold.replace_variant(text, a.src, new))
+            _say("good", f"snap: '{a.src}' re-captured in place ({len(groups)} groups)")
+        else:
+            _write(scaffold.add_variant(text, new))
+            _say("good", f"snap: '{a.src}' -> '{a.dest}' ({len(groups)} groups)")
+
+    elif a.op == "freeze":
+        if ops.is_frozen(src):
+            _die(f"freeze: '{a.src}' is already frozen")
+        sandbox = os.path.expanduser(f"~/.vscode-terminal-{a.src}")
+        pid = _running(sandbox)
+        if pid and not a.force:
+            _say("warn", f"freeze: stopping running '{a.src}' (pid {pid}) to flush its layout…")
+            # --soft: graceful SIGTERM + wait, so the latest layout is on disk before capture
+            subprocess.run([os.path.join(HERE, "bin", "stop"), "--soft", a.src],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            editor_layout, groups = capture_from_sandbox(sandbox)
+        except Exception as e:
+            _die(f"freeze: could not capture layout — {e}")
+        new = ops.frozen_entry(src, dest_name, editor_layout, groups)
+        if in_place:
+            _write(scaffold.replace_variant(text, a.src, new))
+            _say("good", f"freeze: '{a.src}' frozen in place ({len(groups)} groups)")
+        else:
+            _write(scaffold.add_variant(text, new))
+            _say("good", f"freeze: '{a.src}' -> frozen '{a.dest}' ({len(groups)} groups)")
+
+    elif a.op == "thaw":
+        if ops.is_thawed(src):
+            _die(f"thaw: '{a.src}' is already thawed")
+        new = ops.thawed_entry(src, dest_name)
+        if in_place:
+            _write(scaffold.replace_variant(text, a.src, new))
+            _say("good", f"thaw: '{a.src}' thawed in place (persist)")
+        else:
+            _write(scaffold.add_variant(text, new))
+            _say("good", f"thaw: '{a.src}' -> thawed '{a.dest}' (persist)")
+
+    _say("info", f"{a.op}: launch with  make {dest_name}")
+
+
+if __name__ == "__main__":
+    main()

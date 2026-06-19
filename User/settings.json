@@ -1,0 +1,125 @@
+{
+    "editor.fontSize": 17,
+    "window.title": "${profileName}${separator}${dirty}${activeEditorShort}${separator}${rootName}",
+    // custom title bar so per-variant titleBar color customizations actually render
+    "window.titleBarStyle": "custom",
+    // --- declutter the title bar ---
+    "window.menuBarVisibility": "compact",   // File/Edit/… collapse into one hamburger
+    "window.commandCenter": false,           // drop the center command/search box
+    "workbench.layoutControl.enabled": false, // drop the panel/sidebar toggle buttons
+    "git.openRepositoryInParentFolders": "never",
+    "editor.wordWrap": "on",
+    "editor.renderWhitespace": "all",
+    // ctrl+t (createTerminalEditor) opens a new terminal in a split group; make
+    // that split stack downward (horizontal divider) instead of side-by-side
+    "workbench.editor.openSideBySideDirection": "down",
+    "files.exclude": {
+        "tmp":true, 
+        "**/*.tmp.*": true,
+        "**/*.sock": true
+    },
+    "editor.minimap.renderCharacters": false,
+    "editor.minimap.size": "fit",
+    "editor.unicodeHighlight.allowedCharacters": {
+        "𝕄": true,
+        "𝐌": true
+    },
+    "files.associations": {
+        "*.cmk": "makefile"
+    },
+    "editor.unicodeHighlight.nonBasicASCII": false,
+    "[dockercompose]": {
+        "editor.insertSpaces": true,
+        "editor.tabSize": 2,
+        "editor.autoIndent": "advanced",
+        "editor.quickSuggestions": {
+            "other": true,
+            "comments": false,
+            "strings": true
+        },
+    },
+
+    "workbench.colorCustomizations": {
+        "terminal.background": "#191919",
+        "terminal.foreground": "#A7A7A7",
+        "terminalCursor.background": "#A7A7A7",
+        "terminalCursor.foreground": "#A7A7A7",
+        "terminal.ansiBlack": "#191919",
+        "terminal.ansiBlue": "#639EE4",
+        "terminal.ansiBrightBlack": "#5F5A60",
+        "terminal.ansiBrightBlue": "#639EE4",
+        "terminal.ansiBrightCyan": "#4BB1A7",
+        "terminal.ansiBrightGreen": "#84B97C",
+        "terminal.ansiBrightMagenta": "#B888E2",
+        "terminal.ansiBrightRed": "#DC657D",
+        "terminal.ansiBrightWhite": "#FFFFFF",
+        "terminal.ansiBrightYellow": "#C3BA63",
+        "terminal.ansiCyan": "#4BB1A7",
+        "terminal.ansiGreen": "#84B97C",
+        "terminal.ansiMagenta": "#B888E2",
+        "terminal.ansiRed": "#DC657D",
+        "terminal.ansiWhite": "#A7A7A7",
+        "terminal.ansiYellow": "#C3BA63"
+    },
+    // layout is built deterministically by the folderOpen task (2x2 terminals),
+    // so don't let VS Code open its own startup terminal first
+    "workbench.startupEditor": "none",
+    "workbench.activityBar.location": "top",
+    "chat.commandCenter.enabled": false,
+    "workbench.statusBar.visible": false,
+    // Always show the panel on startup
+    "workbench.panel.defaultLocation": "bottom",
+    
+    // Make panel take up more space (0.0 to 1.0, where 1.0 is full height)
+    // "workbench.panel.opensMaximized": "always",
+    
+    // Hide the sidebar on startup
+    "workbench.sideBar.location": "left",
+    "workbench.preferredHighContrastColorTheme": "Default Dark Modern",
+    "accessibility.windowTitleOptimized": false,
+    "terminal.integrated.fontSize": 17,
+    "terminal.integrated.mouseWheelZoom": true,
+    "terminal.integrated.tabs.location": "left",
+    "terminal.integrated.copyOnSelection": true,
+    "terminal.integrated.cwd": "/home/matt/code",
+    "terminal.integrated.tabs.enabled": true,
+    "terminal.integrated.tabs.title": "${process}${separator}${cwdFolder}",
+    "terminal.integrated.defaultLocation": "view",
+
+    // the boot task builds the layout from scratch every launch, so DON'T let
+    // VS Code revive/restore terminals on top of it (this caused duplicated
+    // panes + a stray bottom-panel terminal)
+    "terminal.integrated.enablePersistentSessions": false,
+    "terminal.integrated.confirmOnKill": "never",
+    "terminal.integrated.confirmOnExit": "never",
+    
+    
+    "terminal.integrated.sendKeybindingsToShell": false,
+    "terminal.integrated.commandsToSkipShell": [
+        "workbench.action.createTerminalEditor",
+        "workbench.action.increaseViewSize",
+        "workbench.action.decreaseViewSize"
+        ],
+    "extensions.ignoreRecommendations": true,
+
+    // --- bootstrap hardening: keep behavior deterministic on a fresh clone ---
+    // run the folderOpen task without the "Allow automatic tasks?" prompt
+    "task.allowAutomaticTasks": "on",
+    // no workspace-trust gate (otherwise tasks/terminals are blocked on first open)
+    "security.workspace.trust.enabled": false,
+    // no update or recommendation popups
+    "update.mode": "none",
+    "update.showReleaseNotes": false,
+
+    // --- leaner / faster startup (less background work for a pure terminal app) ---
+    "telemetry.telemetryLevel": "off",
+    "git.enabled": false,
+    "npm.autoDetect": "off",
+    "extensions.autoCheckUpdates": false,
+    "workbench.enableExperiments": false,
+    "workbench.settings.enableNaturalLanguageSearch": false
+    // (most builtin extensions are also disabled per-launch via extensions-disabled.txt)
+    // "terminal.integrated.tabs.showActiveTerminal": "always",
+    // "terminal.integrated.allowChords": true,
+    // "terminal.integrated.enablePersistentSessions": true,
+}

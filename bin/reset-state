@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Make the boot task the SOLE authority on layout for a sandbox, without discarding
+# the rest of its workspace memory. Usage: reset-state <sandbox-user-data-dir>
+#
+# Surgically deletes the two layout keys (memento/workbench.parts.editor +
+# terminal.integrated.layoutInfo) from each workspaceStorage DB and clears Backups/,
+# preserving everything else. Falls back to a full workspaceStorage wipe without python3.
+set -euo pipefail
+
+SANDBOX="${1:?usage: reset-state <sandbox-user-data-dir>}"
+
+rm -rf "$SANDBOX/Backups"
+
+WS="$SANDBOX/User/workspaceStorage"
+[ -d "$WS" ] || { echo "reset-state: no workspaceStorage in $SANDBOX (nothing to do)"; exit 0; }
+
+if command -v python3 >/dev/null; then
+  python3 - "$WS" <<'PY'
+import sqlite3, glob, os, sys
+ws = sys.argv[1]
+KEYS = ("memento/workbench.parts.editor", "terminal.integrated.layoutInfo")
+ph = ",".join("?" * len(KEYS))
+deleted = 0
+for db in glob.glob(os.path.join(ws, "*", "state.vscdb")) + \
+          glob.glob(os.path.join(ws, "*", "state.vscdb.backup")):
+    try:
+        c = sqlite3.connect(db, timeout=2)
+        c.execute("PRAGMA busy_timeout=2000")
+        cur = c.execute(f"DELETE FROM ItemTable WHERE key IN ({ph})", KEYS)
+        deleted += max(cur.rowcount, 0)
+        c.commit(); c.close()
+    except Exception as e:
+        print(f"reset-state: skip {db} ({e})")
+print(f"reset-state: cleared layout keys ({deleted} row(s)); preserved other workspace state")
+PY
+else
+  echo "reset-state: python3 missing -> full workspaceStorage wipe (fallback)"
+  rm -rf "$WS"
+fi

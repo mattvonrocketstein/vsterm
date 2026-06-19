@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Dump version / diagnostic details for a managed sandbox: editor version, the
+# runtime + platform it depends on, and the shared extensions set.
+# Usage: version-info [variant]   (default: base)
+# All read-only and best-effort (no -e: keep going if a probe fails).
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+V="${1:-base}"
+SANDBOX="$HOME/.vscode-terminal-$V"
+EXTDIR="$HERE/extensions"
+CODE="${CODE:-code}"
+run_code() { "$CODE" --user-data-dir="$SANDBOX" --extensions-dir="$EXTDIR" "$@"; }
+section() { printf '\n=== %s ===\n' "$1"; }
+
+section "Instance"
+echo "variant       : $V"
+echo "sandbox (udd) : $SANDBOX"
+echo "extensions-dir: $EXTDIR  (shared)"
+echo "timestamp     : $(date -Iseconds 2>/dev/null || date)"
+echo "code binary   : $(command -v "$CODE" || echo 'NOT FOUND')"
+
+section "VS Code (code --version)"
+run_code --version 2>&1 || echo "(code --version failed)"
+
+section "Product details (product.json)"
+CODE_BIN="$(command -v "$CODE" 2>/dev/null)"
+PJ=""
+for c in \
+  "$(dirname "$(readlink -f "${CODE_BIN:-/nonexistent}" 2>/dev/null)" 2>/dev/null)/../resources/app/product.json" \
+  /usr/share/code/resources/app/product.json \
+  /usr/lib/code/product.json \
+  /opt/visual-studio-code/resources/app/product.json ; do
+  [ -f "$c" ] && { PJ="$c"; break; }
+done
+if [ -n "$PJ" ]; then
+  echo "product.json  : $PJ"
+  python3 - "$PJ" <<'PY' 2>/dev/null || echo "(could not parse product.json)"
+import json,sys
+d=json.load(open(sys.argv[1]))
+for k in ("nameLong","version","quality","commit","date","electronVersion","vscodeVersion","serverApplicationName"):
+    if k in d: print(f"  {k:18}: {d[k]}")
+PY
+else
+  echo "(product.json not found)"
+fi
+
+section "Runtime versions (Electron / Chromium / Node / V8)"
+# code --status reports live diagnostics, but needs a running instance and would
+# otherwise spawn a GUI — so only probe it if THIS instance is already running.
+if pgrep -f -- "--user-data-dir=${SANDBOX}([[:space:]]|$)" >/dev/null 2>&1; then
+  timeout 20 run_code --status 2>/dev/null \
+    | grep -iE "Version:|OS Version|CPUs|Memory|GPU|Screen|Process Args|Workspace" | head -30 \
+    || echo "(code --status returned nothing)"
+else
+  echo "(instance not running — launch it first for live --status diagnostics)"
+fi
+echo "Note: exact Electron/Chromium/Node/V8 build strings are shown in Help > About;"
+echo "      they are not exposed via the code CLI."
+
+section "Platform"
+uname -a
+echo "arch          : $(uname -m)"
+if [ -r /etc/os-release ]; then ( . /etc/os-release && echo "distro        : ${PRETTY_NAME:-unknown}" ); fi
+echo "glibc         : $(ldd --version 2>/dev/null | head -1 | awk '{print $NF}')"
+echo "session       : type=${XDG_SESSION_TYPE:-?}  DISPLAY=${DISPLAY:-}  WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}"
+
+section "Hardware (brief)"
+command -v lscpu >/dev/null && lscpu | grep -iE "^Architecture|^Model name|^CPU\(s\)" || true
+command -v free  >/dev/null && free -h | awk 'NR<=2' || true
+
+section "Installed extensions (--show-versions, isolated set)"
+exts="$(run_code --list-extensions --show-versions 2>/dev/null)"
+if [ -n "$exts" ]; then
+  printf '%s\n' "$exts"
+  printf -- '----\ncount: %s\n' "$(printf '%s\n' "$exts" | grep -c .)"
+else
+  echo "(no extensions installed in $EXTDIR)"
+fi
+
+section "Declared extensions (extensions.txt)"
+if [ -f "$HERE/extensions.txt" ] && grep -qvE '^\s*(#|$)' "$HERE/extensions.txt"; then
+  grep -vE '^\s*(#|$)' "$HERE/extensions.txt"
+else
+  echo "(none declared)"
+fi
+
+section "Sizes (sandbox incl. caches/DBs, + shared extensions)"
+[ -d "$SANDBOX" ] && du -sh "$SANDBOX" 2>/dev/null | awk '{print "sandbox    : "$1}' || echo "sandbox    : (not created yet)"
+du -sh "$EXTDIR" 2>/dev/null | awk '{print "extensions : "$1}'

@@ -1,0 +1,6 @@
+# Extensions to install into the isolated instance, one publisher.name per line.
+# Comments (#) and blank lines are ignored. Populate with `bin/freeze-extensions`
+# after installing interactively, or add IDs by hand. Apply with `bin/install-extensions`.
+#
+# Terminal mode itself needs no extensions (it's all core features + settings),
+# so this starts empty.

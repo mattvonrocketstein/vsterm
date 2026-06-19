@@ -1,0 +1,26 @@
+# codeman is a clean repo (NOT a VS Code user-data-dir). The per-variant sandboxes
+# live OUTSIDE the repo at ~/.vscode-terminal-<variant>, so nothing to ignore there.
+# Only ignore the regenerable/binary bits kept inside the repo.
+# NOTE: .gitignore has no inline comments — keep patterns on their own lines.
+
+# shared extensions install (rebuild with `make extensions`)
+/extensions/
+
+# throwaway user-data-dir for extension CLI ops
+/.cli-udd/
+
+# process-compose is fetched on demand by `make init` (bin/install-process-compose),
+# never vendored — ignore a stray binary if one lands here
+/bin/process-compose
+
+*.log
+
+# python
+/.venv/
+__pycache__/
+*.egg-info/
+/.tox/
+/.pytest_cache/
+/build/
+/dist/
+scratch

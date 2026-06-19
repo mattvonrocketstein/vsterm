@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Prune a sandbox's regenerable caches/logs (VS Code rebuilds them next launch).
+# Usage: clean <sandbox-user-data-dir>
+set -euo pipefail
+SANDBOX="${1:?usage: clean <sandbox-user-data-dir>}"
+[ -d "$SANDBOX" ] || { echo "clean: $SANDBOX does not exist"; exit 0; }
+
+before="$(du -sh "$SANDBOX" 2>/dev/null | awk '{print $1}')"
+rm -rf \
+  "$SANDBOX/Cache" \
+  "$SANDBOX/CachedData" \
+  "$SANDBOX/Code Cache" \
+  "$SANDBOX/GPUCache" \
+  "$SANDBOX/DawnCache" \
+  "$SANDBOX/DawnGraphiteCache" \
+  "$SANDBOX/DawnWebGPUCache" \
+  "$SANDBOX/blob_storage" \
+  "$SANDBOX/CachedExtensionVSIXs" \
+  "$SANDBOX/CachedProfilesData" \
+  "$SANDBOX/logs" \
+  "$SANDBOX/Crashpad"
+after="$(du -sh "$SANDBOX" 2>/dev/null | awk '{print $1}')"
+echo "clean: $SANDBOX  $before -> $after"

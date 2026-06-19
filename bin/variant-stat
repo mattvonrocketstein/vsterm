@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Summarize variant status (behind `make stat` / `make stat/<v>`).
+
+  variant-stat <name>   # detailed status for one variant
+  variant-stat --all    # one-line-per-variant table
+"""
+import argparse
+import os
+import sys
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HERE)
+from codeman import status  # noqa: E402
+from codeman.config import load as load_config  # noqa: E402
+
+SRC = os.path.join(HERE, "variants", "variants.json")
+
+
+def _console():
+    try:
+        from codeman.console import console
+
+        return console
+    except Exception:  # pragma: no cover
+        class _P:
+            def print(self, *a, **k):
+                print(*[str(x) for x in a])
+
+        return _P()
+
+
+def _running_str(s):
+    if not s["sandbox_present"]:
+        return "no sandbox (fresh next launch)"
+    return f"running (pid {s['running']})" if s["running"] else "stopped"
+
+
+def render_one(s, c):
+    def line(k, v, style=None):
+        c.print(f"  {k:12}{v}", style=style, markup=False, highlight=False)
+
+    persist = "persist — edits stick" if s["state"] == "thawed" else "non-persist — reverts each launch"
+    c.print(f"variant: {s['name']}", style="name", markup=False, highlight=False)
+    line("state:", f"{s['state']} ({persist})", "good" if s["state"] == "thawed" else "info")
+    line("layout:", s["layout"])
+    line("cwd:", s["cwd"] + ("" if s["cwd_exists"] else "   (missing!)"),
+         None if s["cwd_exists"] else "warn")
+    line("workspace:", (s["workspace"] or "?") + ("" if s["workspace_built"] else "   (not built — make build)"),
+         None if s["workspace_built"] else "warn")
+    sb = _running_str(s)
+    if s["sandbox_present"]:
+        sb = f"{s['size']}, {sb}" + (", seeded" if s["seeded"] else "")
+    line("sandbox:", sb, "warn" if s["running"] else "muted")
+    line("automation:", ", ".join(s["automation"]) or "—")
+
+
+def render_all(rows, c):
+    try:
+        from rich.table import Table
+        from rich.text import Text
+    except Exception:  # pragma: no cover - plain fallback
+        for s in rows:
+            c.print(f"{s['name']:14} {s['state']:7} {s['layout']:20} {_running_str(s)}")
+        return
+    t = Table(title="codeman variants — status", header_style="bold magenta")
+    for col in ("variant", "state", "layout", "sandbox", "running"):
+        t.add_column(col)
+    for s in rows:
+        run = ("pid %s" % s["running"]) if s["running"] else ("stopped" if s["sandbox_present"] else "—")
+        t.add_row(
+            Text(s["name"], style="bold cyan"),
+            Text(s["state"], style="green" if s["state"] == "thawed" else "cyan"),
+            Text(s["layout"]),
+            Text(s["size"] or "—", style="dim"),
+            Text(run, style="yellow" if s["running"] else "dim"),
+        )
+    c.print(t)
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="variant-stat")
+    ap.add_argument("name", nargs="?")
+    ap.add_argument("--all", action="store_true")
+    a = ap.parse_args()
+
+    c = _console()
+    variants = load_config(SRC)["variants"]
+
+    if a.all or not a.name:
+        render_all([status.collect(v, HERE) for v in variants], c)
+        return
+    v = next((x for x in variants if x.get("name") == a.name), None)
+    if v is None:
+        c.print(f"stat: unknown variant '{a.name}' — create it first (make create/{a.name})",
+                style="bad", markup=False, highlight=False)
+        sys.exit(1)
+    render_one(status.collect(v, HERE), c)
+
+
+if __name__ == "__main__":
+    main()

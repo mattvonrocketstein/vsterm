@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Snapshot the currently-installed extensions into extensions.txt so the set is
+# reproducible. Run this after installing/removing extensions interactively.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+UDD="$HERE/.cli-udd"; mkdir -p "$UDD"
+code --user-data-dir="$UDD" --extensions-dir="$HERE/extensions" \
+     --list-extensions > "$HERE/extensions.txt"
+echo "wrote $HERE/extensions.txt:"
+cat "$HERE/extensions.txt"
