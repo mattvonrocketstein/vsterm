@@ -16,6 +16,7 @@ dependencies = ["rich>=13", "json5>=0.9"]
 dev = ["pytest>=7", "tox>=4"]
 
 [project.scripts]
+vsterm = "vsterm.cli:main"
 vsterm-logs = "vsterm.logs:main"
 
 [tool.hatch.build.targets.wheel]

@@ -1,0 +1,10 @@
+// vsterm spec 'notebook' — JSON5 (// comments + trailing commas OK). One spec per file;
+// `make build` (or a launch) regenerates its workspace. Globals live in defaults.json.
+{
+  "name": "notebook",
+  "out": "workspaces/notebook.code-workspace",
+  "termsPerQuad": 1,
+  "cwd": "$HOME/code",
+  "theme": "nord",
+  "persist": true
+}

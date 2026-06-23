@@ -15,6 +15,23 @@
 // Name-based (not index): works across reorders. Because the latch is keyed on the
 // Terminal object identity, a close+reopen is a fresh object and re-fires for free.
 const vscode = require("vscode");
+const cp = require("child_process");
+const path = require("path");
+const fs = require("fs");
+const { promisify } = require("util");
+const execFile = promisify(cp.execFile);
+
+// vsterm repo root. The extension is symlinked into the shared extensions dir as
+// extensions/vsterm-automation -> $VSTERM/extension (see bin/launch), so the realpath
+// of __dirname is $VSTERM/extension and its parent is the repo root. realpathSync
+// resolves the symlink in case Node ever loads us with --preserve-symlinks.
+const VSTERM_ROOT = (() => {
+  try {
+    return path.resolve(fs.realpathSync(__dirname), "..");
+  } catch {
+    return path.resolve(__dirname, "..");
+  }
+})();
 
 // Global, zero-config tab conventions: a tab whose name (case-insensitive) matches a key runs
 // that key's commands when it appears. Defaults ship in package.json (automation -> process-
@@ -134,8 +151,253 @@ function fireEvent(name) {
   }
 }
 
+// --- URI signal handler ------------------------------------------------------
+// A generic "poke a running spec from outside" channel. An external process opens a
+// deep link routed to THIS extension by its publisher.name authority:
+//
+//   "$(bin/managed-code path)" --user-data-dir="$HOME/.vsterm.<spec>" \
+//     --open-url "vscode://vsterm.vsterm-automation/<signal>?<query>"
+//
+// (bin/signal wraps that.) The URI PATH selects a handler from the `signals` registry;
+// the query string becomes the `params` object. Add a signal by adding one key here —
+// each is `(params, uri) => void | Promise<void>`. Keep handlers idempotent: a deep link
+// may be delivered more than once, and several specs may receive the same broadcast.
+const signals = {
+  // reload-css: make a live edit to User/vsterm.css visible. The CSS is inlined into the
+  // managed workbench.html at launch (not read at runtime), so we must (1) re-run the patch
+  // to re-inline the current file, then (2) reload the window to re-fetch that HTML. Reload
+  // ALONE would just re-read the stale inlined copy. Delegates to the shared command below.
+  "reload-css": () => vscode.commands.executeCommand("vsterm.reloadCss"),
+
+  // command: generic passthrough — run any VS Code command from outside.
+  //   vscode://vsterm.vsterm-automation/command?id=<commandId>&arg=<optional-string-arg>
+  command: (params) => {
+    if (!params.id) {
+      vscode.window.showWarningMessage("vsterm signal command: missing ?id=<commandId>");
+      return;
+    }
+    return params.arg !== undefined
+      ? vscode.commands.executeCommand(params.id, params.arg)
+      : vscode.commands.executeCommand(params.id);
+  },
+};
+
+function registerUriHandler(context) {
+  context.subscriptions.push(
+    vscode.window.registerUriHandler({
+      handleUri(uri) {
+        const name = uri.path.replace(/^\/+/, ""); // "/reload-css" -> "reload-css"
+        const params = {};
+        for (const [k, v] of new URLSearchParams(uri.query)) params[k] = v;
+        const fn = signals[name];
+        if (!fn) {
+          vscode.window.showWarningMessage(`vsterm: unknown signal "${name}"`);
+          return;
+        }
+        Promise.resolve(fn(params, uri)).catch((e) =>
+          vscode.window.showErrorMessage(`vsterm signal "${name}" failed: ${e.message}`)
+        );
+      },
+    })
+  );
+}
+
+// Re-inline User/vsterm.css into the managed workbench.html, then reload the window so the
+// renderer re-fetches it. Shared by the reload-css signal and the vsterm.reloadCss command
+// (palette / keybinding / vsterm.events). `managed-code patch` is cheap, idempotent and
+// atomic — safe to run against the live app; it only affects the next document load.
+async function reloadCss() {
+  const bin = path.join(VSTERM_ROOT, "bin", "managed-code");
+  try {
+    await execFile(bin, ["patch"]);
+  } catch (e) {
+    vscode.window.showErrorMessage(`vsterm: managed-code patch failed — ${e.message}`);
+    return;
+  }
+  await vscode.commands.executeCommand("workbench.action.reloadWindow");
+}
+
+// Watch User/vsterm.css and auto-reload-css on save (gated by vsterm.cssAutoReload). The
+// file lives OUTSIDE the workspace, so we watch it via a base-Uri RelativePattern (supported
+// since VS Code 1.64). Each running spec runs its own extension host watching the same file,
+// so one save reloads every open spec for free. Debounced because a save can fire onDidChange
+// more than once; reloadCss re-patches then reloads, so a stray double-fire is just wasteful.
+function registerCssWatcher(context) {
+  if (!vscode.workspace.getConfiguration("vsterm").get("cssAutoReload")) return;
+  const dir = vscode.Uri.file(path.join(VSTERM_ROOT, "User"));
+  const watcher = vscode.workspace.createFileSystemWatcher(
+    new vscode.RelativePattern(dir, "vsterm.css")
+  );
+  let timer = null;
+  const trigger = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      reloadCss();
+    }, 250);
+  };
+  watcher.onDidChange(trigger);
+  watcher.onDidCreate(trigger);
+  context.subscriptions.push(watcher, {
+    dispose: () => timer && clearTimeout(timer),
+  });
+}
+
+// --- tab-name persistence (race-proof, exit-path-independent) ----------------
+// VS Code persists editor-area terminal tab names (custom renames) in its OWN editor-grid
+// memento, written on a DEBOUNCE. A fast window-close can out-race that debounce, so a spec
+// relaunched right after renaming comes back with only the last (already-flushed) name. We
+// own the persistence instead: snapshot {ptyPid -> tabName} ourselves and re-apply on launch.
+//
+// Why pid as the key: with enablePersistentSessions the pty processes outlive the window
+// (that's the point), so on the next launch each revived terminal RECONNECTS to the same pid
+// — a stable identity to map a saved name back onto the right tab, independent of tab order.
+//
+// Why deactivate() does the write: it's the native shutdown hook VS Code calls on every
+// GRACEFUL teardown — the X button, Reload Window, app quit, and `make stop`'s SIGTERM — so a
+// single synchronous write there covers "any clean exit incl. X" with no debounce to lose to.
+// (SIGKILL/crash don't call it; by design we don't trap those — no lingering to dodge a kill.)
+let _ctx = null;
+const _termPid = new WeakMap(); // Terminal -> pid (resolved once; stable across a rename)
+let _pidNames = {}; // pid -> tab name, kept current by the tick (the snapshot we persist)
+let _restored = false; // true once startup restore has run — gates writes (see saveNames)
+let _pidTick = null;
+
+function _namesFile() {
+  return path.join(_ctx.globalStorageUri.fsPath, "tab-names.json");
+}
+
+// Maintain the {pid -> name} map LIVE, on a tick, while the terminals still exist. We can't
+// build it at shutdown: VS Code disposes the terminals before the extension host's deactivate()
+// runs, so `vscode.window.terminals` is already empty there. So we keep the map current here and
+// deactivate() just writes whatever the last tick captured (≤1s stale). In-memory only — no disk
+// write — so the tick can't clobber the on-disk sidecar mid-restore.
+async function refreshNames() {
+  const next = {};
+  for (const t of vscode.window.terminals) {
+    let pid = _termPid.get(t);
+    if (pid == null) {
+      try {
+        pid = await t.processId;
+      } catch {
+        pid = null; // not connected yet — caught on a later tick
+      }
+      if (pid != null) _termPid.set(t, pid);
+    }
+    if (pid != null) next[pid] = t.name; // t.name is synchronous & reflects the latest rename
+  }
+  _pidNames = next; // rebuild (prunes pids of closed terminals)
+}
+
+// Write the maintained {pid: name} map to the sidecar. Gated on _restored: until the startup
+// restore pass has run, a fast close must NOT overwrite the previous session's good names with
+// this session's not-yet-restored (possibly dropped) ones — so we leave the on-disk copy intact.
+function saveNames() {
+  if (!_ctx || !_restored) return;
+  try {
+    fs.mkdirSync(_ctx.globalStorageUri.fsPath, { recursive: true });
+    fs.writeFileSync(_namesFile(), JSON.stringify(_pidNames));
+  } catch (e) {
+    console.error("vsterm saveNames:", e);
+  }
+}
+
+function loadNames() {
+  try {
+    return JSON.parse(fs.readFileSync(_namesFile(), "utf8")) || {};
+  } catch {
+    return {}; // none yet (first launch / never renamed)
+  }
+}
+
+// renameWithArg renames the ACTIVE terminal, so focus the target first and SERIALIZE the
+// renames (one focus+rename at a time) so they don't race over which terminal is active.
+const _delay = (ms) => new Promise((r) => setTimeout(r, ms));
+let _renameChain = Promise.resolve();
+function reapplyName(term, name) {
+  _renameChain = _renameChain
+    .then(async () => {
+      term.show();
+      await _delay(120); // let the focus land so renameWithArg targets THIS terminal
+      await vscode.commands.executeCommand("workbench.action.terminal.renameWithArg", { name });
+      await _delay(80);
+    })
+    .catch((e) => console.error("vsterm reapplyName:", e));
+}
+
+// Re-apply any custom name VS Code's restore dropped. Idempotent: only renames a terminal
+// whose LIVE name differs from what we saved for its pid, so tabs VS Code restored correctly
+// are left untouched. Safe to call repeatedly (e.g. a second pass for slow revivals).
+async function restoreNames() {
+  const saved = loadNames();
+  if (!Object.keys(saved).length) {
+    _restored = true; // nothing to restore — open the gate so this session starts persisting
+    return;
+  }
+  const prevActive = vscode.window.activeTerminal;
+  let queued = false;
+  for (const t of vscode.window.terminals) {
+    let pid;
+    try {
+      pid = await t.processId;
+    } catch {
+      continue;
+    }
+    if (pid == null) continue;
+    _termPid.set(t, pid);
+    const want = saved[pid];
+    if (want && want !== t.name) {
+      reapplyName(t, want);
+      queued = true;
+    }
+  }
+  // the renames stole focus tab-by-tab; hand it back to whoever had it
+  if (queued && prevActive)
+    _renameChain = _renameChain.then(() => {
+      try {
+        prevActive.show();
+      } catch {
+        /* gone */
+      }
+    });
+  // open the gate only AFTER any queued renames finish, so a close mid-restore can't persist a
+  // half-restored snapshot over the good on-disk one.
+  _renameChain = _renameChain.then(() => {
+    _restored = true;
+  });
+}
+
 function activate(context) {
   const D = context.subscriptions;
+  _ctx = context;
+
+  // tab-name persistence: keep the {pid: name} snapshot current (for the deactivate() write)
+  // and, once the persist-session terminals have revived, re-apply any names VS Code dropped.
+  _pidTick = setInterval(refreshNames, RENAME_RESCAN_MS);
+  const r1 = setTimeout(restoreNames, 2500);
+  const r2 = setTimeout(restoreNames, 5000); // second pass catches slow revivals (idempotent)
+  D.push({ dispose: () => { clearInterval(_pidTick); clearTimeout(r1); clearTimeout(r2); } });
+
+  // generic external-signal channel (vscode://vsterm.vsterm-automation/<signal>)
+  registerUriHandler(context);
+  D.push(vscode.commands.registerCommand("vsterm.reloadCss", reloadCss));
+
+  // New terminal as a TAB in the ACTIVE editor group. The built-in
+  // workbench.action.createTerminalEditor opens a NEW group in a 2x2 grid; so does
+  // location.viewColumn=Active (it doesn't resolve to the focused group reliably). We read the
+  // CONCRETE active view column and target it explicitly, so the terminal tabs in beside the
+  // existing editor in that group. (bound to ctrl+shift+t in User/keybindings.json)
+  D.push(
+    vscode.commands.registerCommand("vsterm.newTerminalInActiveGroup", () => {
+      const col =
+        (vscode.window.tabGroups &&
+          vscode.window.tabGroups.activeTabGroup &&
+          vscode.window.tabGroups.activeTabGroup.viewColumn) ||
+        vscode.ViewColumn.Active;
+      vscode.window.createTerminal({ location: { viewColumn: col } }).show();
+    })
+  );
+  registerCssWatcher(context); // auto reload-css on User/vsterm.css save
 
   // Use 1 — vsterm.conventions: global, case-insensitive tab name -> commands (package.json
   // defaults: automation -> process-compose, robot -> claude). Fires when the tab appears.
@@ -259,6 +521,12 @@ function activate(context) {
   );
 }
 
-function deactivate() {}
+function deactivate() {
+  // Native shutdown hook — invoked on every GRACEFUL window teardown (the X button, Reload
+  // Window, quitting the app, and `make stop`'s SIGTERM). Snapshot tab names HERE, synchronously,
+  // so a fast close can't out-race VS Code's debounced editor-grid write. (Not called on
+  // SIGKILL/crash — by design; we don't trap those, so there's no lingering process to dodge a kill.)
+  saveNames();
+}
 
 module.exports = { activate, deactivate };

@@ -6,12 +6,14 @@
   "version": "0.1.0",
   "engines": { "vscode": "^1.80.0" },
   "main": "./extension.js",
-  "activationEvents": ["onStartupFinished"],
+  "activationEvents": ["onStartupFinished", "onUri"],
   "contributes": {
     "commands": [
       { "command": "vsterm.focusTerminal", "title": "vsterm: Focus Terminal by Name" },
       { "command": "vsterm.runAutomation", "title": "vsterm: Run Startup Automation" },
-      { "command": "vsterm.runConventions", "title": "vsterm: Re-run tab conventions" }
+      { "command": "vsterm.runConventions", "title": "vsterm: Re-run tab conventions" },
+      { "command": "vsterm.reloadCss", "title": "vsterm: Reload CSS (re-patch + reload window)" },
+      { "command": "vsterm.newTerminalInActiveGroup", "title": "vsterm: New Terminal in Active Editor Group" }
     ],
     "configuration": {
       "title": "vsterm",
@@ -38,6 +40,11 @@
           "type": "object",
           "default": {},
           "markdownDescription": "Map of VS Code lifecycle event → actions. Events: `onStartup`, `onWindowFocus`, `onWindowBlur`, `onTerminalOpen`, `onTerminalClose`, `onTerminalFocus`. Each action is a string: `command:<id> [arg]` runs a VS Code command; anything else (optionally `send:`-prefixed) is sent into the active terminal."
+        },
+        "vsterm.cssAutoReload": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Watch `User/vsterm.css` and auto re-patch + reload the window on save (the same action as the `vsterm.reloadCss` command / `reload-css` signal). Turn off to reload only manually via `bin/signal <spec> reload-css` or the command palette."
         }
       }
     }

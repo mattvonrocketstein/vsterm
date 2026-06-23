@@ -21,7 +21,7 @@ And besides all that, you might want isolation from any existing vscode-as-edito
 :  The `--user-data-dir` ultimately, living at `~/.vsterm.<name>`.  A running instance of a spec.  Might be *disposable* and rebuilt from the spec on each launch.
 
 **spec**:
-:  A named setup, defined as data in `specs/specs.json`, compiled into a generated `.code-workspace` that boots a terminal layout on open.
+:  A named setup, defined as data in `specs/<name>.json` (one file per spec), compiled into a generated `.code-workspace` that boots a terminal layout on open.
 
 These two objects have different verbs, a small algebra in two families:
 
@@ -51,8 +51,9 @@ These two objects have different verbs, a small algebra in two families:
 | Path | Purpose |
 |------|---------|
 | `Makefile` | front door (`make`, `make <name>`, `make stop/<name>`, …) |
-| `specs/specs.json` | per-spec data: `layout`, `termsPerQuad`, `cwd` |
-| `bin/build-specs` | generator: `specs.json` → `workspaces/*.code-workspace` |
+| `specs/<name>.json` | per-spec data (one file per spec): `layout`, `termsPerQuad`, `cwd` |
+| `specs/defaults.json` | window-global settings shared by all specs (e.g. `useFolder`) |
+| `bin/build-specs` | generator: `specs/*.json` → `workspaces/*.code-workspace` |
 | `workspaces/*.code-workspace` | **GENERATED**; each carries its `folderOpen` boot + `cwd` |
 | `User/{settings,keybindings,tasks}.json`, `snippets/` | shared default-profile config (symlinked into each sandbox) |
 | `extensions.txt` / `extensions-disabled.txt` | shared extension set / builtins disabled per launch |
@@ -66,7 +67,7 @@ make                  # list targets
 make list             # list known specs
 make stat             # status of ALL specs (state/layout/sandbox/running)
 make stat/<name>      # detailed status of one spec
-make build            # regenerate workspaces/ from specs.json
+make build            # regenerate workspaces/ from specs/*.json
 make hka              # bootstrap + launch the hka spec   (== make launch/hka)
 make launch/<name>    # launch any spec
 make stop/<name>      # stop just that spec's instance (clean)
@@ -91,8 +92,11 @@ a second copy of the same spec — use a separate spec (or a future `@N` suffix)
 
 ## Specs & layouts
 
-`specs.json` is **JSON5** — `//` and `/* */` comments and trailing commas are allowed.
-Entries: `name`, `out`, `cwd`, and a `layout`:
+Each spec is its own file `specs/<name>.json`, **JSON5** — `//` and `/* */` comments and trailing
+commas are allowed. `specs/defaults.json` holds window-global settings (e.g. `useFolder`); the
+shipped `base`/`notebook`/`rolling` are git-tracked, and any other spec file is personal/"site"
+data, git-ignored by default. Fields: `name`, `out`, `cwd`, and a `layout` (`cwd` may use
+`$HOME`/`$USER`/`~` — it's resolved to an absolute path when the workspace is generated):
 - **`grid`** (default): 2×2 editor grid, `termsPerQuad` terminals per quadrant.
 - **`captured`**: an exact layout (`editorLayout` = a `setEditorLayout` spec + `groups` =
   per-group terminal tab names) **captured from a live instance** — see *Frozen specs* below.
@@ -174,8 +178,8 @@ Caveats: `freeze` **auto-stops a running source** first so its layout is flushed
 placement is a best-effort depth-first match of how VS Code
 numbers groups — if a terminal lands in the wrong pane, re-`freeze` after re-arranging. The
 `serializedGrid` is a VS Code-internal format; capture validates it and errors cleanly rather
-than writing a broken recipe. In-place `freeze`/`thaw` rewrites that one entry as a single line
-(other entries and comments are preserved).
+than writing a broken recipe. In-place `freeze`/`thaw` rewrites that spec's own file
+(`specs/<name>.json`); other specs' files are untouched.
 
 ### Name-based automation
 
@@ -338,11 +342,12 @@ Structure:
   truth that both `bin/build-specs` and the tests use.
 - `vsterm/capture.py` — converts a live sandbox's saved editor layout (`serializedGrid`) into a
   `captured` recipe; used by `freeze`.
-- `vsterm/ops.py` + `bin/spec-op` — the `copy`/`freeze`/`thaw` spec transforms
-  (`vsterm/scaffold.py` does the JSON5-preserving append + in-place replace).
-- `vsterm/config.py` — loads `specs.json` as **JSON5** (comments + trailing commas).
-  Uses the `json5` lib when present; falls back to a stdlib normalizer so config still loads
-  on a bare `python3` (which `make`/`bin/launch` use).
+- `vsterm/ops.py` + `bin/spec-op` — the `copy`/`freeze`/`thaw` spec transforms; `spec-op`
+  reads/writes the per-spec files (`copy`/`move`/`remove` create/rename/delete `specs/<name>.json`).
+- `vsterm/config.py` — the per-file spec layer: `load_specs()` assembles `specs/*.json` + the
+  `defaults.json` globals; `write_spec`/`delete_spec` create/remove one file; `expand_cwd`
+  resolves `$HOME`/`~`. Parses **JSON5** (comments + trailing commas) via the `json5` lib when
+  present, else a stdlib normalizer so config still loads on a bare `python3` (`make`/`bin/launch`).
 - `vsterm/console.py` — shared **rich** console + colored logging (`console`, `get_logger`),
   with a plain fallback. `make list` renders a colored spec table; shell scripts emit
   colored status lines via `python -m vsterm.console <style> <msg>` (e.g. `bin/launch`).
@@ -375,4 +380,4 @@ Pattern for new tooling: put reusable logic in the `vsterm` package, expose it a
   commit, so a real update re-checks). The *real* fix is global (un-patch / reinstall code)
   and out of vsterm's scope.
 - **Generated `.code-workspace` files are committed** (so a fresh clone runs without
-  generating first), but regenerate after editing `specs.json` or `bin/build-specs`.
+  generating first), but regenerate after editing `specs/<name>.json` or `bin/build-specs`.

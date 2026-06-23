@@ -1,0 +1,8 @@
+// vsterm spec 'base' — JSON5 (// comments + trailing commas OK). One spec per file;
+// `make build` (or a launch) regenerates its workspace. Globals live in defaults.json.
+{
+  "name": "base",
+  "out": "workspaces/base.code-workspace",
+  "termsPerQuad": 1,
+  "cwd": "$HOME/code"
+}

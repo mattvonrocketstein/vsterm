@@ -12,7 +12,7 @@ PY    := $(VENV)/bin/python
 STAMP := $(VENV)/.installed
 CODE_STAMP := vendor/code/.vsterm-patched
 
-# Spec names come from the same source as `make list` (specs/specs.json).
+# Spec names come from the same source as `make list` (specs/<name>.json files).
 SPECS := $(shell $(BIN)/build-specs --names 2>/dev/null)
 
 help: ## list targets
@@ -68,10 +68,10 @@ tox: $(STAMP) ## run tests via tox (isolated build)
 logs/%: ## inspect a sandbox's VS Code logs: make logs/<name>
 	@python3 -m vsterm.logs $*
 
-build: ## (re)generate workspaces/*.code-workspace from specs/specs.json
+build: ## (re)generate workspaces/*.code-workspace from specs/*.json
 	@$(BIN)/build-specs
 
-create/%: ## scaffold a new spec <name> in specs.json, then build (CWD=… TERMS=… optional)
+create/%: ## scaffold a new spec <name> as specs/<name>.json, then build (CWD=… TERMS=… optional)
 	@PYBIN="$(PY)"; [ -x "$$PYBIN" ] || PYBIN=python3; \
 	PYTHONPATH="$(CURDIR)" "$$PYBIN" $(BIN)/create-spec "$*" $(if $(CWD),--cwd "$(CWD)") $(if $(TERMS),--terms "$(TERMS)") \
 	  && $(BIN)/build-specs -q
@@ -121,7 +121,7 @@ launch/%:
 	@$(BIN)/build-specs -q && $(BIN)/launch $*
 
 # Generate a convenience alias per spec (`make <name>` -> `launch/<name>`),
-# driven by SPECS so new entries in specs.json need no Makefile edits.
+# driven by SPECS so new spec files need no Makefile edits.
 .PHONY: $(SPECS)
 $(foreach v,$(SPECS),$(eval $(v): launch/$(v)))
 $(foreach v,$(SPECS),$(eval $(v).stat: stat/$(v)))

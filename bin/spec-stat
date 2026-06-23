@@ -11,9 +11,7 @@ import sys
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 from vsterm import status  # noqa: E402
-from vsterm.config import load as load_config, specs_src  # noqa: E402
-
-SRC = specs_src(HERE)
+from vsterm.config import load_specs  # noqa: E402
 
 
 def _console():
@@ -84,7 +82,7 @@ def main():
     a = ap.parse_args()
 
     c = _console()
-    specs = load_config(SRC)["specs"]
+    specs = load_specs(HERE)["specs"]
 
     if a.all or not a.name:
         render_all([status.collect(v, HERE) for v in specs], c)

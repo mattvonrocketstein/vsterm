@@ -20,11 +20,10 @@ import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
-from vsterm import ops, scaffold  # noqa: E402
+from vsterm import ops  # noqa: E402
 from vsterm.capture import capture_from_sandbox  # noqa: E402
-from vsterm.config import load as load_config, loads, specs_src  # noqa: E402
+from vsterm.config import load_specs, write_spec, delete_spec  # noqa: E402
 
-SRC_FILE = specs_src(HERE)
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
@@ -51,15 +50,6 @@ def _running(sandbox):
         return None
 
 
-def _write(text):
-    try:
-        loads(text)  # never persist a file we just broke
-    except Exception as e:
-        _die(f"aborting — config did not parse ({e})")
-    with open(SRC_FILE, "w") as f:
-        f.write(text)
-
-
 def main():
     ap = argparse.ArgumentParser(prog="spec-op")
     ap.add_argument("op", choices=["copy", "move", "remove", "snap", "freeze", "thaw"])
@@ -73,7 +63,7 @@ def main():
         if not NAME_RE.match(nm):
             _die(f"{a.op}: invalid spec name '{nm}' (use [A-Za-z0-9._-])")
 
-    specs = load_config(SRC_FILE)["specs"]
+    specs = load_specs(HERE)["specs"]
     by_name = {v.get("name"): v for v in specs}
     src = by_name.get(a.src)
     if src is None:
@@ -84,11 +74,9 @@ def main():
     if not in_place and a.dest in by_name:
         _die(f"{a.op}: '{a.dest}' already exists — remove it first (make remove/{a.dest})")
 
-    text = open(SRC_FILE).read()
-
     if a.op == "remove":
         sandbox = os.path.expanduser(f"~/.vsterm.{a.src}")
-        _write(scaffold.remove_spec(text, a.src))
+        delete_spec(HERE, a.src)
         old_ws = os.path.join(HERE, "workspaces", f"{a.src}.code-workspace")
         if os.path.exists(old_ws):
             os.remove(old_ws)
@@ -107,7 +95,7 @@ def main():
             _die("copy: needs a destination (copy/<src>/<dest>)")
         if a.dest == a.src:
             _die(f"copy: '{a.dest}' already exists — remove it first (make remove/{a.dest})")
-        _write(scaffold.add_spec(text, ops.copied_entry(src, a.dest)))
+        write_spec(HERE, a.dest, ops.copied_entry(src, a.dest))
         _say("good", f"copy: '{a.src}' -> '{a.dest}'")
 
     elif a.op == "move":
@@ -119,8 +107,9 @@ def main():
         pid = _running(src_sb)
         if pid:
             _die(f"move: '{a.src}' is running (pid {pid}) — stop it first: make stop/{a.src}")
-        # rename the entry in place (preserves its position + surrounding comments)
-        _write(scaffold.replace_spec(text, a.src, ops.copied_entry(src, a.dest)))
+        # rename the spec file: write the new <dest>.json, drop the old <src>.json
+        write_spec(HERE, a.dest, ops.copied_entry(src, a.dest))
+        delete_spec(HERE, a.src)
         old_ws = os.path.join(HERE, "workspaces", f"{a.src}.code-workspace")
         if os.path.exists(old_ws):
             os.remove(old_ws)  # regenerated as <dest> by the following build
@@ -152,11 +141,10 @@ def main():
         except Exception as e:
             _die(f"snap: could not capture layout — {e}")
         new = ops.frozen_entry(src, dest_name, editor_layout, groups)
+        write_spec(HERE, dest_name, new)
         if in_place:
-            _write(scaffold.replace_spec(text, a.src, new))
             _say("good", f"snap: '{a.src}' re-captured in place ({len(groups)} groups)")
         else:
-            _write(scaffold.add_spec(text, new))
             _say("good", f"snap: '{a.src}' -> '{a.dest}' ({len(groups)} groups)")
 
     elif a.op == "freeze":
@@ -174,22 +162,20 @@ def main():
         except Exception as e:
             _die(f"freeze: could not capture layout — {e}")
         new = ops.frozen_entry(src, dest_name, editor_layout, groups)
+        write_spec(HERE, dest_name, new)
         if in_place:
-            _write(scaffold.replace_spec(text, a.src, new))
             _say("good", f"freeze: '{a.src}' frozen in place ({len(groups)} groups)")
         else:
-            _write(scaffold.add_spec(text, new))
             _say("good", f"freeze: '{a.src}' -> frozen '{a.dest}' ({len(groups)} groups)")
 
     elif a.op == "thaw":
         if ops.is_thawed(src):
             _die(f"thaw: '{a.src}' is already thawed")
         new = ops.thawed_entry(src, dest_name)
+        write_spec(HERE, dest_name, new)
         if in_place:
-            _write(scaffold.replace_spec(text, a.src, new))
             _say("good", f"thaw: '{a.src}' thawed in place (persist)")
         else:
-            _write(scaffold.add_spec(text, new))
             _say("good", f"thaw: '{a.src}' -> thawed '{a.dest}' (persist)")
 
     _say("info", f"{a.op}: launch with  make {dest_name}")

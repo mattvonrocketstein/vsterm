@@ -3,6 +3,13 @@
       "key": "ctrl+t",
       "command": "workbench.action.createTerminalEditor"
     },
+    // new terminal TAB in the active editor group. NOT createTerminalEditor — that opens a NEW
+    // group in a 2x2 grid; vsterm.newTerminalInActiveGroup (extension) uses the Terminal API's
+    // location.viewColumn=Active so it tabs into the focused group.
+    {
+      "key": "ctrl+shift+t",
+      "command": "vsterm.newTerminalInActiveGroup"
+    },
     // ctrl+1..4 select quadrants in READING order. The 2x2 editor groups are
     // numbered column-major (1=NW 2=SW 3=NE 4=SE), so we remap 2<->3 to get
     // 1=NW 2=NE 3=SW 4=SE.

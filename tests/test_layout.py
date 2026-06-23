@@ -33,6 +33,26 @@ def test_workspace_obj_carries_cwd_and_folderOpen_boot():
     assert obj["folders"] == []
 
 
+def test_venv_activates_in_all_terminals_via_env():
+    obj = layout.workspace_obj({"termsPerQuad": 1, "cwd": "/tmp/x", "venv": "/opt/ve"})
+    s = obj["settings"]
+    for key in ("terminal.integrated.env.linux", "terminal.integrated.env.osx"):
+        env = s[key]
+        assert env["VIRTUAL_ENV"] == "/opt/ve"
+        assert env["PATH"] == "/opt/ve/bin:${env:PATH}"  # venv prepended -> overrides inherited
+        assert env["PYTHONHOME"] is None                 # cleared
+
+
+def test_venv_relative_resolves_against_cwd():
+    obj = layout.workspace_obj({"termsPerQuad": 1, "cwd": "/home/u/proj", "venv": ".venv"})
+    assert obj["settings"]["terminal.integrated.env.linux"]["VIRTUAL_ENV"] == "/home/u/proj/.venv"
+
+
+def test_no_venv_sets_no_terminal_env():
+    obj = layout.workspace_obj({"termsPerQuad": 1, "cwd": "/tmp/x"})
+    assert not any(k.startswith("terminal.integrated.env") for k in obj["settings"])
+
+
 def test_unknown_layout_raises():
     with pytest.raises(ValueError):
         layout.commands_for({"layout": "nope", "name": "x"})
@@ -43,6 +63,45 @@ def test_captured_layout_groups_without_names_still_get_a_terminal():
          "groups": [["a"], []]}  # second group has no captured name
     c = layout.commands_for(v)
     assert _count(c, "workbench.action.createTerminalEditor") == 2  # one per group minimum
+
+
+def test_captured_multi_tab_group_tabs_into_active_group():
+    # a group with >1 terminal: first fills the group, the rest must tab INTO it (not split
+    # new groups) — so only the FIRST is createTerminalEditor; the rest are newTerminalInActiveGroup
+    v = {"layout": "captured", "editorLayout": {"orientation": 0, "groups": [{}]},
+         "groups": [["a", "b", "c"]]}
+    c = layout.commands_for(v)
+    assert _count(c, "workbench.action.createTerminalEditor") == 1
+    assert _count(c, "vsterm.newTerminalInActiveGroup") == 2
+    # all three names still get restored
+    renames = [x for x in c if isinstance(x, dict)
+               and x.get("command") == "workbench.action.terminal.renameWithArg"]
+    assert [r["args"]["name"] for r in renames] == ["a", "b", "c"]
+
+
+def test_captured_cwd_applied_to_default_tabs_not_named_ones():
+    # default ("bash"/unnamed) tabs are cd'd into the spec cwd; a custom-named tab is left alone
+    v = {"layout": "captured", "cwd": "/tmp/work",
+         "editorLayout": {"orientation": 0, "groups": [{}, {}]},
+         "groups": [["bash", "claude"], [None]]}
+    c = layout.commands_for(v)
+    cds = [x for x in c if isinstance(x, dict)
+           and x.get("command") == "workbench.action.terminal.sendSequence"]
+    # two default tabs ("bash" + the unnamed one) -> two cd's; "claude" gets none
+    assert len(cds) == 2
+    assert all(d["args"]["text"] == "cd /tmp/work\r" for d in cds)
+    # "claude" is the only tab that gets renamed; "bash" is default so it is not
+    renames = [x for x in c if isinstance(x, dict)
+               and x.get("command") == "workbench.action.terminal.renameWithArg"]
+    assert [r["args"]["name"] for r in renames] == ["claude"]
+
+
+def test_captured_no_cwd_adds_no_cd():
+    v = {"layout": "captured", "editorLayout": {"orientation": 0, "groups": [{}]},
+         "groups": [["bash"]]}  # no cwd on the spec
+    c = layout.commands_for(v)
+    assert not any(isinstance(x, dict)
+                   and x.get("command") == "workbench.action.terminal.sendSequence" for x in c)
 
 
 def test_captured_group_limit_raises():
@@ -91,6 +150,30 @@ def test_title_and_titlebar_color_injected():
     assert obj["settings"]["window.title"].rstrip().endswith("${rootName}")  # focus matcher relies on this
     cc = obj["settings"]["workbench.colorCustomizations"]
     assert "titleBar.activeBackground" in cc and "titleBar.activeForeground" in cc
+
+
+def test_theme_injects_quadrant_driver_colors_into_color_customizations():
+    obj = layout.workspace_obj({"cwd": "/tmp/x", "termsPerQuad": 1, "name": "n", "theme": "nord"})
+    cc = obj["settings"]["workbench.colorCustomizations"]
+    assert cc["charts.blue"] == "#88c0d0"        # the NW quadrant driver (Frost cyan)
+    assert "titleBar.activeBackground" in cc     # title-bar color still present alongside
+
+
+def test_no_theme_adds_no_chart_colors():
+    cc = layout.workspace_obj({"cwd": "/tmp/x", "termsPerQuad": 1, "name": "n"})["settings"][
+        "workbench.colorCustomizations"]
+    assert not any(k.startswith("charts.") for k in cc)  # unthemed -> CSS falls back to Nord
+
+
+def test_theme_titlebar_used_when_no_explicit_color():
+    from vsterm.themes import theme_titlebar
+
+    assert layout.spec_colors({"name": "n", "theme": "nord"}) == theme_titlebar("nord")
+
+
+def test_explicit_color_beats_theme_titlebar():
+    bg, _ = layout.spec_colors({"name": "n", "theme": "nord", "color": "#123456"})
+    assert bg == "#123456"
 
 
 def test_explicit_color_overrides_auto():

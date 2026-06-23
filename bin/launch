@@ -29,7 +29,7 @@ say() {
 }
 
 ws_rel="$("$VSTERM/bin/build-specs" --out "$V")"
-[ -n "$ws_rel" ] || { say bad "launch: unknown spec '$V' (see specs/specs.json)" >&2; exit 1; }
+[ -n "$ws_rel" ] || { say bad "launch: unknown spec '$V' (see specs/<name>.json)" >&2; exit 1; }
 WS_SRC="$VSTERM/$ws_rel"
 [ -f "$WS_SRC" ] || { say bad "launch: $WS_SRC missing — run 'make build'" >&2; exit 1; }
 
@@ -76,6 +76,40 @@ mkdir -p "$SANDBOX/User" "$EXTDIR"
 
 # make the vsterm-automation extension available in the shared extensions dir
 [ -d "$VSTERM/extension" ] && ln -sfn "$VSTERM/extension" "$EXTDIR/vsterm-automation"
+
+# VS Code manages --extensions-dir via extensions.json; a symlinked extension that ISN'T listed
+# there gets marked "obsolete" (.obsolete) on scan and SILENTLY DISABLED — which kills automation,
+# conventions, the URI signal handler, and our keybinding commands (e.g. ctrl+shift+t). Register
+# the symlinked extension in extensions.json (idempotent) and clear any obsolete marker, so it
+# always loads. Other extensions in the manifest are left untouched.
+if [ -d "$VSTERM/extension" ]; then
+  PYBIN="$PY"; [ -x "$PYBIN" ] || PYBIN=python3
+  "$PYBIN" - "$EXTDIR" <<'PY' || say warn "launch: could not register vsterm-automation in extensions.json (continuing)"
+import json, os, sys
+extdir = sys.argv[1]
+def jload(p, default):
+    try: return json.load(open(p))
+    except Exception: return default
+ver = (jload(os.path.join(extdir, "vsterm-automation", "package.json"), {}) or {}).get("version", "0.1.0")
+exts_path = os.path.join(extdir, "extensions.json")
+exts = jload(exts_path, [])
+if not isinstance(exts, list): exts = []
+exts = [e for e in exts if (e.get("identifier") or {}).get("id") != "vsterm.vsterm-automation"]
+exts.append({
+    "identifier": {"id": "vsterm.vsterm-automation"},
+    "version": ver,
+    "location": {"$mid": 1, "path": os.path.join(extdir, "vsterm-automation"), "scheme": "file"},
+    "relativeLocation": "vsterm-automation",
+    "metadata": {"source": "vsix", "private": True},
+})
+json.dump(exts, open(exts_path, "w"), indent=2)
+obs_path = os.path.join(extdir, ".obsolete")
+if os.path.exists(obs_path):
+    d = jload(obs_path, {})
+    json.dump({k: v for k, v in d.items() if not k.startswith("vsterm.vsterm-automation")},
+              open(obs_path, "w"))
+PY
+fi
 
 # bootstrap: COPY (not symlink) shared default-profile config from vsterm into the sandbox
 # so each ~/.vsterm.<name> is self-contained. We copy on every launch, so vsterm stays the

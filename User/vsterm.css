@@ -3,6 +3,34 @@
    global-install patch: the managed copy is private to vsterm and shared by all specs.
    Edit this file, then just relaunch the spec — bin/launch re-applies the patch on every
    launch — and reload the window. (`make code` only handles the one-time download.) */
+
+/* --- Nord palette ----------------------------------------------------------
+   Vendored from the Nord theme's color palette (nordtheme/nord, MIT) — the 16
+   canonical hex values, verbatim. We inline them as custom properties rather than
+   @import-ing nord.css: this stylesheet is injected as a <style> blob into
+   workbench.html (no base URL for a relative @import, and a remote @import is
+   CSP-blocked), so vendoring the :root block is the reliable way to "include" it.
+   Source: https://github.com/nordtheme/nord/blob/develop/src/nord.css
+   Groups: Polar Night 0–3, Snow Storm 4–6, Frost 7–10, Aurora 11–15. */
+:root {
+    --nord0: #2e3440;
+    --nord1: #3b4252;
+    --nord2: #434c5e;
+    --nord3: #4c566a;
+    --nord4: #d8dee9;
+    --nord5: #e5e9f0;
+    --nord6: #eceff4;
+    --nord7: #8fbcbb;
+    --nord8: #88c0d0;
+    --nord9: #81a1c1;
+    --nord10: #5e81ac;
+    --nord11: #bf616a;
+    --nord12: #d08770;
+    --nord13: #ebcb8b;
+    --nord14: #a3be8c;
+    --nord15: #b48ead;
+}
+
 .terminal {
     border-left: 1px solid #b0b0b0;
     padding-left: 1em;
@@ -20,7 +48,13 @@
    CSS by grid position. The editor grid nests as a horizontal root split
    (the columns) whose views each contain a vertical split (the rows); we
    color each leaf group's tab bar (.title) by (column, row). The palette is
-   in column-major order — NW, SW, NE, SE — matching layout.py's group order. */
+   in column-major order — NW, SW, NE, SE — matching layout.py's group order.
+   PER-SPEC THEMING: each quadrant's hue is a "driver" theme-color — var(--vscode-charts-blue
+   /green/purple/orange) — that a spec's `theme` sets per-window via workbench.colorCustomizations
+   (see vsterm/themes.py). The CSS (selectors) is global, but the COLORS come from per-spec
+   settings, so e.g. `theme:"nord"` vs `theme:"amber"` recolor the quadrants per spec. The
+   var() fallback is the vendored Nord Frost (--nord7..10), so an UNTHEMED spec keeps this default.
+   color-mix(... N%, transparent) derives the translucent tint from whichever color wins. */
 
 /* base: a thin colored under-line on every tab bar (fallback when a layout
    isn't the canonical 2x2, e.g. a single group or an unsplit window) */
@@ -39,38 +73,39 @@
    Verified against the live DOM (bin/managed-code + CDP). */
 .part.editor .monaco-split-view2.horizontal > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(1)
     .monaco-split-view2.vertical > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(1)
-    > .editor-group-container > .title { /* NW */
-    background-color: rgba(0, 255, 170, 0.1) !important;
+    > .editor-group-container > .title { /* NW — driver: charts.blue (default Frost cyan nord8) */
+    background-color: color-mix(in srgb, var(--vscode-charts-blue, var(--nord8)) 14%, transparent) !important;
 }
 .part.editor .monaco-split-view2.horizontal > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(1)
     .monaco-split-view2.vertical > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(2)
-    > .editor-group-container > .title { /* SW */
-    background-color: rgba(242, 193, 78, 0.1) !important;
+    > .editor-group-container > .title { /* SW — driver: charts.green (default Frost blue nord9) */
+    background-color: color-mix(in srgb, var(--vscode-charts-green, var(--nord9)) 16%, transparent) !important;
 }
 .part.editor .monaco-split-view2.horizontal > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(2)
     .monaco-split-view2.vertical > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(1)
-    > .editor-group-container > .title { /* NE */
-    background-color: rgba(167, 139, 250, 0.1) !important;
+    > .editor-group-container > .title { /* NE — driver: charts.purple (default Frost teal nord7) */
+    background-color: color-mix(in srgb, var(--vscode-charts-purple, var(--nord7)) 14%, transparent) !important;
 }
 .part.editor .monaco-split-view2.horizontal > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(2)
     .monaco-split-view2.vertical > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(2)
-    > .editor-group-container > .title { /* SE */
-    background-color: rgba(255, 107, 129, 0.1) !important;
+    > .editor-group-container > .title { /* SE — driver: charts.orange (default Frost deep blue nord10) */
+    background-color: color-mix(in srgb, var(--vscode-charts-orange, var(--nord10)) 22%, transparent) !important;
 }
 
 /* --- active editor group: tint the tab bar of the FOCUSED quadrant -----------------
    `.editor-group-container.active > .title` is VS Code's own marker for the active group.
-   Monochrome: a translucent-white overlay lightens the dark default rather than coloring it.
+   The focus overlay tracks the theme too: it uses the NW driver (charts.blue, default Frost
+   cyan nord8), so the accent matches whatever palette the spec's `theme` set.
    !important because the per-quadrant tints above use far deeper (higher-specificity)
-   selectors, which would otherwise win. Tweak the alpha to taste. */
+   selectors, which would otherwise win. Tweak the percentage to taste. */
 .monaco-workbench .editor-group-container.active > .title {
-    background-color: rgba(255, 255, 255, 0.08) !important;
+    background-color: color-mix(in srgb, var(--vscode-charts-blue, var(--nord8)) 20%, transparent) !important;
 }
 
 /* ...and the active TAB within that focused group: a top accent bar + stronger fill.
    box-shadow (inset) draws the top bar without the layout shift a real border-top causes;
    it also overrides VS Code's own .tab-border-top-container mechanism. */
 .monaco-workbench .editor-group-container.active > .title .tabs-container > .tab.active {
-    box-shadow: inset 0 2px 0 0 #d0d0d0 !important;
-    background-color: rgba(255, 255, 255, 0.14) !important;
+    box-shadow: inset 0 2px 0 0 var(--vscode-charts-blue, var(--nord8)) !important;
+    background-color: color-mix(in srgb, var(--vscode-charts-blue, var(--nord8)) 28%, transparent) !important;
 }

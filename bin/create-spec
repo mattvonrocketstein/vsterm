@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Scaffold a new spec in specs/specs.json (preserving JSON5 comments).
+"""Scaffold a new spec as its own specs/<name>.json file.
 
   create-spec <name> [--cwd DIR] [--terms N]
 
-Defaults: grid layout, --terms 1, cwd=~/code/<name>. For richer specs (persist,
-automation, color) edit the entry in specs/specs.json afterwards.
+Defaults: grid layout, --terms 1, cwd=$HOME/code/<name>. For richer specs (persist,
+automation, color) edit specs/<name>.json afterwards.
 """
 import argparse
 import os
@@ -13,10 +13,8 @@ import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
-from vsterm.config import load as load_config, loads, specs_src  # noqa: E402
-from vsterm.scaffold import add_spec  # noqa: E402
+from vsterm.config import load_specs, write_spec, spec_path  # noqa: E402
 
-SRC = specs_src(HERE)
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
@@ -40,12 +38,14 @@ def main():
         _say("bad", f"create: invalid spec name '{args.name}' (use [A-Za-z0-9._-])")
         sys.exit(1)
 
-    cfg = load_config(SRC)
-    if any(v.get("name") == args.name for v in cfg["specs"]):
+    existing = {v.get("name") for v in load_specs(HERE)["specs"]}
+    if args.name in existing or os.path.exists(spec_path(HERE, args.name)):
         _say("bad", f"create: spec '{args.name}' already exists — remove it first (make remove/{args.name})")
         sys.exit(1)
 
-    cwd = args.cwd or os.path.expanduser(f"~/code/{args.name}")
+    # portable default ($HOME, not the resolved absolute path) so a new entry is machine-
+    # independent like the shipped defaults; consumers resolve it via vsterm.config.expand_cwd.
+    cwd = args.cwd or f"$HOME/code/{args.name}"
     spec = {
         "name": args.name,
         "out": f"workspaces/{args.name}.code-workspace",
@@ -53,18 +53,9 @@ def main():
         "cwd": cwd,
     }
 
-    text = open(SRC).read()
-    new = add_spec(text, spec)
-    try:
-        loads(new)  # never write a file we just broke
-    except Exception as e:
-        _say("bad", f"create: aborting — generated config did not parse ({e})")
-        sys.exit(1)
-    with open(SRC, "w") as f:
-        f.write(new)
-
-    _say("good", f"create: added spec '{args.name}' (cwd={cwd}) -> {spec['out']}")
-    _say("info", f"create: run 'make {args.name}' to launch (or edit specs.json for persist/automation)")
+    path = write_spec(HERE, args.name, spec)
+    _say("good", f"create: wrote spec '{args.name}' (cwd={cwd}) -> {os.path.relpath(path, HERE)}")
+    _say("info", f"create: run 'make {args.name}' to launch (or edit {os.path.relpath(path, HERE)} for persist/automation)")
 
 
 if __name__ == "__main__":

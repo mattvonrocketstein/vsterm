@@ -9,9 +9,14 @@
 # vsterm-managed VS Code (private patched copy / DOWNLOAD; rebuild with `make code`)
 /vendor/
 
-# per-spec source: defaults.json (tracked) ships base/notebook/rolling; specs.json is the
-# user's working copy (personal/"site" specs), seeded from defaults on first use
-/specs/specs.json
+# per-spec source: one spec per file at specs/<name>.json (JSON5). defaults.json (globals)
+# and the shipped base/notebook/rolling are tracked; every other spec file is personal/"site"
+# data, ignored by default. Un-ignore one (add a `!/specs/<name>.json` line) to commit it.
+/specs/*.json
+!/specs/defaults.json
+!/specs/base.json
+!/specs/notebook.json
+!/specs/rolling.json
 
 # generated per-spec workspaces (regenerated from specs by `make build` / on launch)
 /workspaces/

@@ -66,5 +66,6 @@ def test_round_trips_into_captured_recipe():
     assert cmds.count("workbench.action.createTerminalEditor") == 4
     renames = [c for c in cmds if isinstance(c, dict)
                and c.get("command") == "workbench.action.terminal.renameWithArg"]
-    assert [r["args"]["name"] for r in renames] == ["bash", "claude", "logs", "automation"]
+    # "bash" is the default name, so it is NOT explicitly renamed; only the custom names are
+    assert [r["args"]["name"] for r in renames] == ["claude", "logs", "automation"]
     assert layout.label(spec) == "captured(4)"

@@ -22,7 +22,7 @@ def _bv(*args):
 
 
 def _specs():
-    return config.load(os.path.join(ROOT, "specs", "specs.json"))["specs"]
+    return config.load_specs(ROOT)["specs"]
 
 
 def _load_ws(name):
@@ -41,7 +41,7 @@ def test_names_and_list_agree():
 def test_out_and_cwd_queries():
     v = _specs()[0]
     assert _bv("--out", v["name"]).strip() == v["out"]
-    assert _bv("--cwd", v["name"]).strip() == v["cwd"]
+    assert _bv("--cwd", v["name"]).strip() == config.expand_cwd(v["cwd"])  # --cwd resolves $HOME
 
 
 def test_noboot_strips_tasks_but_keeps_persistence():
