@@ -119,46 +119,95 @@ def label(spec):
     return f"persist [{base}]" if spec.get("persist") else base
 
 
-def venv_env(raw, cwd):
-    """terminal.integrated.env settings that activate the venv `raw` in every terminal.
+def venv_env_map(raw, cwd):
+    """The bare terminal env vars that activate the venv `raw` (no settings keys — see venv_env).
 
     `raw` is expanded ($HOME/$USER/~) and, if relative, resolved against the spec cwd (so
-    `.venv` means <cwd>/.venv). Returns the per-platform env maps (linux+osx — vsterm is a
-    POSIX tool). VIRTUAL_ENV + a <venv>/bin PATH prefix is what `activate` does for tooling;
-    `${env:PATH}` keeps the inherited PATH after ours, and PYTHONHOME:null clears a stray var
-    that would otherwise shadow the venv. These override the inherited environment by design."""
+    `.venv` means <cwd>/.venv). VIRTUAL_ENV + a <venv>/bin PATH prefix is what `activate` does for
+    tooling; `${env:PATH}` keeps the inherited PATH after ours, and PYTHONHOME:null clears a stray
+    var that would otherwise shadow the venv. These override the inherited environment by design."""
     from vsterm.config import expand_cwd
 
     path = expand_cwd(raw)
     if not os.path.isabs(path):
         path = os.path.join(cwd, path)
-    env = {
+    return {
         "VIRTUAL_ENV": path,
         "PATH": f"{path}/bin:${{env:PATH}}",
         "PYTHONHOME": None,  # JSON null -> VS Code removes the var from the terminal env
     }
+
+
+def venv_env(raw, cwd):
+    """venv terminal env as the per-platform settings keys (linux+osx — vsterm is POSIX)."""
+    env = venv_env_map(raw, cwd)
     return {"terminal.integrated.env.linux": env, "terminal.integrated.env.osx": dict(env)}
 
 
-def workspace_obj(spec, use_folder=False):
+def prompt_env(prompt, name, here):
+    """The bare terminal env vars that drive the managed prompt for spec `name`.
+
+    Read by User/vsterm-prompt.bash: VSTERM_PROMPT_BACKEND selects starship/oh-my-posh, VSTERM_ROOT
+    anchors the vendored binary, and VSTERM_PROMPT_CONFIG (when the spec embeds a `config`) points
+    at the file vsterm materializes at launch — ~/.vsterm.<name>/prompt.<ext> (see bin/build-specs
+    --write-prompt). No config -> the backend's own default."""
+    from vsterm.config import expand_cwd
+    from vsterm.prompt import config_ext, validate
+
+    backend = validate(prompt["backend"])
+    env = {"VSTERM_PROMPT_BACKEND": backend, "VSTERM_ROOT": here}
+    if prompt.get("config") is not None:
+        ext = config_ext(backend)
+        env["VSTERM_PROMPT_CONFIG"] = expand_cwd(f"$HOME/.vsterm.{name}/prompt.{ext}")
+    return env
+
+
+def prompt_profile(here):
+    """A bash terminal profile that sources the managed prompt rcfile. Forcing `--rcfile`
+    bypasses ~/.bashrc, so the rcfile sources it back (see User/vsterm-prompt.bash)."""
+    rc = os.path.join(here, "User", "vsterm-prompt.bash")
+    return {"path": "bash", "args": ["--rcfile", rc, "-i"]}
+
+
+def workspace_obj(spec, use_folder=False, here=None):
     """The full .code-workspace object for a spec (always includes the boot task).
 
     persist:true specs still carry the boot recipe — it SEEDS the layout on first
     launch. After that, bin/launch serves a boot-stripped copy (and skips reset-state)
     so VS Code restores your hand-edited layout instead of rebuilding. Persistence is
     enabled so the terminals come back too.
+
+    `here` is the repo root (passed by bin/build-specs); required only when the spec has a
+    `prompt`, whose terminal profile needs the absolute path to User/vsterm-prompt.bash.
     """
     from vsterm.config import expand_cwd
 
     cwd = expand_cwd(spec["cwd"])  # resolve $HOME/$USER/~ — VS Code won't, so bake it in
     settings = {"terminal.integrated.cwd": cwd}
+
+    # terminal env is accumulated from every contributor (venv, prompt, …) and emitted ONCE,
+    # since terminal.integrated.env.linux is a single key. Contributors use disjoint var names,
+    # so a plain merge is collision-free. We do this via terminal.integrated.env rather than
+    # `source`-ing in a shell so it applies uniformly to EVERY terminal and OVERRIDES the
+    # inherited environment (entries are merged on top of the parent env).
+    env = {}
     if spec.get("venv"):
-        # activate a virtualenv in EVERY terminal (all tabs, all groups). We do it via
-        # terminal.integrated.env rather than `source activate` so it (a) applies uniformly
-        # without per-terminal injection and (b) OVERRIDES the inherited environment: these
-        # entries are merged on top of the parent env, and prepending <venv>/bin to PATH makes
-        # the venv win over any VIRTUAL_ENV/PATH passed through from the shell that launched us.
-        settings.update(venv_env(spec["venv"], cwd))
+        env.update(venv_env_map(spec["venv"], cwd))
+    if spec.get("prompt"):
+        if here is None:
+            raise ValueError("workspace_obj: spec has `prompt` but no `here` (repo root) given")
+        env.update(prompt_env(spec["prompt"], spec.get("name", ""), here))
+        # a per-spec bash profile sources the managed prompt rcfile; the env above tells it which
+        # backend/config to use. Only set when `prompt` is present, so other specs are untouched.
+        profile = {"vsterm": prompt_profile(here)}
+        settings["terminal.integrated.profiles.linux"] = profile
+        settings["terminal.integrated.profiles.osx"] = dict(profile)
+        settings["terminal.integrated.defaultProfile.linux"] = "vsterm"
+        settings["terminal.integrated.defaultProfile.osx"] = "vsterm"
+    if env:
+        settings["terminal.integrated.env.linux"] = env
+        settings["terminal.integrated.env.osx"] = dict(env)
+
     if spec.get("persist"):
         # workspace-scoped override of the global enablePersistentSessions:false
         settings["terminal.integrated.enablePersistentSessions"] = True

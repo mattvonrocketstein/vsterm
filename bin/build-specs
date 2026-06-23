@@ -8,8 +8,10 @@ for globals) or vsterm/layout.py, then run `make build`.
 
   build-specs            # (re)generate all workspace files
   build-specs --list     # list specs
-  build-specs --cwd <name>  # print a spec's cwd
-  build-specs --out <name>  # print a spec's output path
+  build-specs --cwd <name>             # print a spec's cwd
+  build-specs --out <name>             # print a spec's output path
+  build-specs --prompt-backend <name>  # print a spec's prompt backend (or nothing)
+  build-specs --write-prompt <name>    # materialize a spec's embedded prompt config into its sandbox
 """
 import json
 import os
@@ -59,13 +61,38 @@ def main():
                 print("true" if v.get("persist") else "")
                 return
         return
+    if "--prompt-backend" in sys.argv:  # print a spec's prompt backend (or nothing); for bin/launch
+        i = sys.argv.index("--prompt-backend")
+        name = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""
+        for v in cfg["specs"]:
+            if v["name"] == name:
+                print((v.get("prompt") or {}).get("backend", ""))
+                return
+        return
+    if "--write-prompt" in sys.argv:  # materialize a spec's embedded prompt config into its sandbox
+        i = sys.argv.index("--write-prompt")
+        name = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""
+        for v in cfg["specs"]:
+            if v["name"] == name:
+                p = v.get("prompt")
+                if not p or p.get("config") is None:
+                    return  # backend default — nothing to write
+                from vsterm.prompt import config_ext, config_text
+                backend = p["backend"]
+                dest = expand_cwd(f"$HOME/.vsterm.{name}/prompt.{config_ext(backend)}")
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with open(dest, "w") as f:
+                    f.write(config_text(backend, p["config"]))
+                print(f"build-specs: wrote prompt config {dest}")
+                return
+        return
     if "--noboot" in sys.argv:  # emit a spec's workspace JSON without the boot task
         i = sys.argv.index("--noboot")
         name = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""
         use_folder = bool(cfg.get("useFolder", False))
         for v in cfg["specs"]:
             if v["name"] == name:
-                obj = workspace_obj(v, use_folder)
+                obj = workspace_obj(v, use_folder, here=HERE)
                 obj.pop("tasks", None)
                 print(json.dumps(obj, indent=4))
                 return
@@ -94,7 +121,7 @@ def main():
         )
         with open(out, "w") as f:
             f.write(header)
-            json.dump(workspace_obj(spec, use_folder), f, indent=4)
+            json.dump(workspace_obj(spec, use_folder, here=HERE), f, indent=4)
             f.write("\n")
         if not quiet:
             print(f"build-specs: wrote {spec['out']} ({spec['name']}, {label(spec)})")

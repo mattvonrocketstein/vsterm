@@ -6,11 +6,12 @@ SHELL := /bin/bash
 BIN   := bin
 
 .DEFAULT_GOAL := help
-.PHONY: help init test tox build list stat stop clean extensions freeze info process-compose code
+.PHONY: help init test tox build list stat stop clean extensions freeze info process-compose code prompt
 VENV  := .venv
 PY    := $(VENV)/bin/python
 STAMP := $(VENV)/.installed
 CODE_STAMP := vendor/code/.vsterm-patched
+PROMPT_STAMP := vendor/.vsterm-prompt-installed
 
 # Spec names come from the same source as `make list` (specs/<name>.json files).
 SPECS := $(shell $(BIN)/build-specs --names 2>/dev/null)
@@ -52,7 +53,7 @@ init: $(STAMP) process-compose $(CODE_STAMP) ## ensure venv + process-compose + 
 $(STAMP): pyproject.toml
 	@test -d $(VENV) || python3 -m venv $(VENV)
 	@$(VENV)/bin/pip -q install -U pip
-	@$(VENV)/bin/pip -q install -e ".[dev]"
+	@$(VENV)/bin/pip -q install -e ".[dev,prompt]"
 	@touch $@
 	@echo ">> installed vsterm + dev deps into $(VENV)"
 
@@ -163,6 +164,14 @@ code: $(CODE_STAMP) ## download the vsterm-managed VS Code (private copy; one fo
 # User/vsterm.css needs only a relaunch. (`setup` here also patches once for immediate use.)
 $(CODE_STAMP): $(BIN)/managed-code
 	@$(BIN)/managed-code setup
+	@touch $@
+
+prompt: $(PROMPT_STAMP) ## download the managed shell-prompt backends (starship + oh-my-posh)
+
+# Eager install of both backends. NOT a dep of `init` (kept lean): bin/launch fetches the one a
+# spec needs on demand. Re-run with `rm $(PROMPT_STAMP)` or `FORCE=1 bin/managed-prompt setup`.
+$(PROMPT_STAMP): $(BIN)/managed-prompt
+	@$(BIN)/managed-prompt setup
 	@touch $@
 
 extensions: ## install extensions.txt into the shared extensions dir

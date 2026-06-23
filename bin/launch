@@ -146,6 +146,18 @@ fi
 
 "$VSTERM/bin/seed-state" "$SANDBOX" || say warn "launch: seed-state failed (continuing)" >&2
 
+# managed prompt: only specs that declare `prompt` pull this in. Materialize the spec's embedded
+# prompt config into the sandbox (rewritten every launch, so edits take effect), then lazily
+# ensure the chosen backend binary is installed (mirrors the managed-code fetch-on-demand model).
+pbackend="$("$VSTERM/bin/build-specs" --prompt-backend "$V" 2>/dev/null || true)"
+if [ -n "$pbackend" ]; then
+  "$VSTERM/bin/build-specs" --write-prompt "$V" >/dev/null \
+    || say warn "launch: could not materialize prompt config for '$V' (continuing)"
+  "$VSTERM/bin/managed-prompt" path "$pbackend" >/dev/null 2>&1 \
+    || "$VSTERM/bin/managed-prompt" setup "$pbackend" \
+    || say warn "launch: prompt backend '$pbackend' unavailable — terminals fall back to the default prompt"
+fi
+
 # disable unneeded builtins for a leaner instance (per-launch; never touches global)
 disable_args=()
 DLIST="$VSTERM/extensions-disabled.txt"
@@ -166,6 +178,8 @@ if [ "$CODE" != "code" ]; then
 fi
 
 say good "launch: starting '$V' → $SANDBOX"
+# User/vsterm-prompt.bash locates the vendored prompt binary via this; terminals inherit it.
+export VSTERM_ROOT="$VSTERM"
 exec "$CODE" \
   --user-data-dir="$SANDBOX" \
   --extensions-dir="$EXTDIR" \

@@ -14,6 +14,10 @@ dependencies = ["rich>=13", "json5>=0.9"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "tox>=4"]
+# Optional: tomli_w gives a fuller TOML serializer for a starship `prompt.config` object. It's
+# NOT required — vsterm.prompt falls back to a built-in stdlib emitter (and a raw TOML string
+# config always works). `make init` installs [dev,prompt] so the venv gets the nicer serializer.
+prompt = ["tomli_w>=1.0"]
 
 [project.scripts]
 vsterm = "vsterm.cli:main"

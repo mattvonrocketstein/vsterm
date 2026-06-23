@@ -53,6 +53,60 @@ def test_no_venv_sets_no_terminal_env():
     assert not any(k.startswith("terminal.integrated.env") for k in obj["settings"])
 
 
+def test_prompt_starship_sets_profile_and_env():
+    obj = layout.workspace_obj(
+        {"name": "qa", "termsPerQuad": 1, "cwd": "/tmp/x",
+         "prompt": {"backend": "starship", "config": {"add_newline": False}}},
+        here="/repo")
+    s = obj["settings"]
+    assert s["terminal.integrated.defaultProfile.linux"] == "vsterm"
+    assert s["terminal.integrated.profiles.linux"]["vsterm"]["args"] == \
+        ["--rcfile", "/repo/User/vsterm-prompt.bash", "-i"]
+    env = s["terminal.integrated.env.linux"]
+    assert env["VSTERM_PROMPT_BACKEND"] == "starship"
+    assert env["VSTERM_ROOT"] == "/repo"
+    assert env["VSTERM_PROMPT_CONFIG"].endswith("/.vsterm.qa/prompt.toml")
+
+
+def test_prompt_ohmyposh_backend_and_ext():
+    obj = layout.workspace_obj(
+        {"name": "ops", "termsPerQuad": 1, "cwd": "/tmp/x",
+         "prompt": {"backend": "oh-my-posh", "config": {"version": 2}}},
+        here="/repo")
+    env = obj["settings"]["terminal.integrated.env.linux"]
+    assert env["VSTERM_PROMPT_BACKEND"] == "oh-my-posh"
+    assert env["VSTERM_PROMPT_CONFIG"].endswith("/.vsterm.ops/prompt.omp.json")
+
+
+def test_prompt_without_config_omits_config_var():
+    obj = layout.workspace_obj(
+        {"name": "qa", "termsPerQuad": 1, "cwd": "/tmp/x", "prompt": {"backend": "starship"}},
+        here="/repo")
+    assert "VSTERM_PROMPT_CONFIG" not in obj["settings"]["terminal.integrated.env.linux"]
+
+
+def test_prompt_without_here_raises():
+    with pytest.raises(ValueError):
+        layout.workspace_obj({"name": "qa", "cwd": "/tmp/x", "prompt": {"backend": "starship"}})
+
+
+def test_no_prompt_sets_no_profile():
+    s = layout.workspace_obj({"name": "n", "termsPerQuad": 1, "cwd": "/tmp/x"})["settings"]
+    assert not any(k.startswith("terminal.integrated.profiles") for k in s)
+    assert not any(k.startswith("terminal.integrated.defaultProfile") for k in s)
+
+
+def test_venv_and_prompt_coexist_in_one_env():
+    obj = layout.workspace_obj(
+        {"name": "qa", "termsPerQuad": 1, "cwd": "/home/u/p", "venv": ".venv",
+         "prompt": {"backend": "starship", "config": {"add_newline": False}}},
+        here="/repo")
+    env = obj["settings"]["terminal.integrated.env.linux"]
+    assert env["VIRTUAL_ENV"] == "/home/u/p/.venv"      # venv contribution
+    assert env["VSTERM_PROMPT_BACKEND"] == "starship"   # prompt contribution
+    assert env["PYTHONHOME"] is None                    # venv semantics preserved
+
+
 def test_unknown_layout_raises():
     with pytest.raises(ValueError):
         layout.commands_for({"layout": "nope", "name": "x"})
