@@ -1,0 +1,34 @@
+{
+    // SHIPPED DEFAULTS (git-tracked). vsterm seeds specs/specs.json from this file on first
+    // use; specs.json is the git-ignored working copy you actually edit (and where personal
+    // /"site" specs live). To change a default for everyone, edit here; for your own machine,
+    // edit specs.json (or `make create/<name>`). See vsterm.config.specs_src + bin/build-specs.
+    //
+    // JSON5: // and /* */ comments + trailing commas allowed.
+    "useFolder": false,
+    "specs": [
+      {
+        "name": "base",
+        "out": "workspaces/base.code-workspace",
+        "termsPerQuad": 1,
+        "cwd": "/home/matt/code"
+      },
+      {
+        "name": "notebook",
+        "out": "workspaces/notebook.code-workspace",
+        "cwd": "/home/matt/code",
+        "layout": "captured",
+        "editorLayout": {"orientation": 1, "groups": [{"size": 132}, {"size": 638}]},
+        "groups": [["bash"], ["bash"]]
+      },
+      {
+        "name": "rolling",
+        "out": "workspaces/rolling.code-workspace",
+        "cwd": "/home/matt/code",
+        "layout": "captured",
+        "editorLayout": {"orientation": 1, "groups": [{"size": 600, "groups": [{"size": 383}, {"size": 382}]}, {"size": 600, "groups": [{"size": 383}, {"size": 382}]}]},
+        "groups": [[], [], [], []],
+        "persist": true
+      }
+    ]
+  }

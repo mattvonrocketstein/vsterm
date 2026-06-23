@@ -1,40 +1,47 @@
 #!/usr/bin/env bash
-# Bootstrap + launch a variant in its OWN sandbox (separate VS Code instance).
-# Usage: launch <variant> [extra code args...]
+# Bootstrap + launch a spec in its OWN sandbox (separate VS Code instance).
+# Usage: launch <name> [extra code args...]
 #
-#   sandbox        = ~/.vscode-terminal-<variant>   (the --user-data-dir)
-#   shared config  = symlinked from codeman/User    (single source of truth)
-#   shared exts    = codeman/extensions             (--extensions-dir)
+#   sandbox        = ~/.vsterm.<name>   (the --user-data-dir)
+#   shared config  = symlinked from vsterm/User    (single source of truth)
+#   shared exts    = vsterm/extensions             (--extensions-dir)
 #
-# Deterministic variants: boot rebuilds the layout every launch (reset-state first).
-# persist:true variants: the boot SEEDS the layout on first launch; afterwards we
+# Deterministic specs: boot rebuilds the layout every launch (reset-state first).
+# persist:true specs: the boot SEEDS the layout on first launch; afterwards we
 #   serve a boot-stripped workspace and skip reset-state, so your hand-edited layout
-#   is restored (terminals revived) instead of rebuilt. Re-seed with `make destroy/<v>`
-#   or `make reseed/<v>`.
+#   is restored (terminals revived) instead of rebuilt. Re-seed with `make destroy/<name>`
+#   or `make reseed/<name>`.
 set -euo pipefail
 
-CODEMAN="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-V="${1:?usage: launch <variant>}"; shift || true
+VSTERM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+V="${1:?usage: launch <name>}"; shift || true
 
-# Colored status output: route through codeman.console (rich) via the venv python when it
+# Colored status output: route through vsterm.console (rich) via the venv python when it
 # exists; fall back to plain printf otherwise.  say <style> <message…>
-PY="$CODEMAN/.venv/bin/python"
+PY="$VSTERM/.venv/bin/python"
 say() {
   local style="$1"; shift
   if [ -x "$PY" ]; then
-    PYTHONPATH="$CODEMAN" "$PY" -m codeman.console "$style" "$*"
+    PYTHONPATH="$VSTERM" "$PY" -m vsterm.console "$style" "$*"
   else
     printf '%s\n' "$*"
   fi
 }
 
-ws_rel="$("$CODEMAN/bin/build-variants" --out "$V")"
-[ -n "$ws_rel" ] || { say bad "launch: unknown variant '$V' (see variants/variants.json)" >&2; exit 1; }
-WS_SRC="$CODEMAN/$ws_rel"
+ws_rel="$("$VSTERM/bin/build-specs" --out "$V")"
+[ -n "$ws_rel" ] || { say bad "launch: unknown spec '$V' (see specs/specs.json)" >&2; exit 1; }
+WS_SRC="$VSTERM/$ws_rel"
 [ -f "$WS_SRC" ] || { say bad "launch: $WS_SRC missing — run 'make build'" >&2; exit 1; }
 
-SANDBOX="$HOME/.vscode-terminal-$V"
-EXTDIR="$CODEMAN/extensions"
+SANDBOX="$HOME/.vsterm.$V"
+EXTDIR="$VSTERM/extensions"
+
+# Use the vsterm-managed VS Code (a private, CSS-patched copy shared by all specs; see
+# bin/managed-code) when it's been set up; otherwise fall back to the system `code`. The
+# managed copy is what makes the custom terminal/editor-group CSS render with no global
+# patch and no per-window "Enable Custom CSS" step. Set it up once with `make code`.
+CODE="$("$VSTERM/bin/managed-code" path 2>/dev/null || true)"
+[ -n "$CODE" ] || CODE="code"
 
 # Already running? VS Code is single-instance per --user-data-dir, so we can't open a
 # second copy — log it and bring the existing window to the foreground instead.
@@ -47,7 +54,7 @@ if [ -f "$SANDBOX/code.lock" ]; then
     focused=0
     if command -v xdotool >/dev/null; then
       export DISPLAY="${DISPLAY:-:0}"
-      # raise + focus the variant's window (EWMH activate — works under focus-stealing prevention)
+      # raise + focus the spec's window (EWMH activate — works under focus-stealing prevention)
       for w in $(xdotool search --class code 2>/dev/null); do
         [ "$(xdotool getwindowpid "$w" 2>/dev/null)" = "$rp" ] || continue
         case "$(xdotool getwindowname "$w" 2>/dev/null)" in
@@ -57,9 +64,9 @@ if [ -f "$SANDBOX/code.lock" ]; then
     fi
     if [ "$focused" = 0 ]; then
       # no matching window (e.g. it was closed) — reopen it in the running instance
-      focus_ws="$CODEMAN/$ws_rel"
+      focus_ws="$VSTERM/$ws_rel"
       [ -f "$SANDBOX/$(basename "$ws_rel")" ] && focus_ws="$SANDBOX/$(basename "$ws_rel")"
-      exec code --user-data-dir="$SANDBOX" --extensions-dir="$EXTDIR" "$focus_ws"
+      exec "$CODE" --user-data-dir="$SANDBOX" --extensions-dir="$EXTDIR" "$focus_ws"
     fi
     exit 0
   fi
@@ -67,45 +74,47 @@ fi
 
 mkdir -p "$SANDBOX/User" "$EXTDIR"
 
-# make the codeman-automation extension available in the shared extensions dir
-[ -d "$CODEMAN/extension" ] && ln -sfn "$CODEMAN/extension" "$EXTDIR/codeman-automation"
+# make the vsterm-automation extension available in the shared extensions dir
+[ -d "$VSTERM/extension" ] && ln -sfn "$VSTERM/extension" "$EXTDIR/vsterm-automation"
 
-# bootstrap: symlink shared default-profile config from codeman (single source)
+# bootstrap: COPY (not symlink) shared default-profile config from vsterm into the sandbox
+# so each ~/.vsterm.<name> is self-contained. We copy on every launch, so vsterm stays the
+# single source of truth (hand-edits in a sandbox are intentionally overwritten).
 for f in settings.json keybindings.json tasks.json snippets; do
-  src="$CODEMAN/User/$f"
+  src="$VSTERM/User/$f"
   [ -e "$src" ] || continue
   dst="$SANDBOX/User/$f"
   rm -rf "$dst"
-  ln -s "$src" "$dst"
+  cp -r "$src" "$dst"
 done
 
-# ensure the variant's terminal cwd exists
-cwd="$("$CODEMAN/bin/build-variants" --cwd "$V")"
+# ensure the spec's terminal cwd exists
+cwd="$("$VSTERM/bin/build-specs" --cwd "$V")"
 [ -n "$cwd" ] && mkdir -p "$cwd" || true
 
 # choose the workspace to open + decide whether to wipe layout state
-if [ "$("$CODEMAN/bin/build-variants" --persist "$V")" = "true" ]; then
+if [ "$("$VSTERM/bin/build-specs" --persist "$V")" = "true" ]; then
   WS="$SANDBOX/$(basename "$ws_rel")"     # constant path => stable workspace identity
-  seeded="$SANDBOX/.codeman-seeded"
+  seeded="$SANDBOX/.vsterm-seeded"
   if [ -e "$seeded" ]; then
     say info "launch: persist '$V' — restoring saved layout (boot stripped, no reset)"
-    "$CODEMAN/bin/build-variants" --noboot "$V" > "$WS"
+    "$VSTERM/bin/build-specs" --noboot "$V" > "$WS"
   else
     say good "launch: persist '$V' first run — seeding layout from recipe"
     cp "$WS_SRC" "$WS"
-    "$CODEMAN/bin/reset-state" "$SANDBOX"
+    "$VSTERM/bin/reset-state" "$SANDBOX"
     touch "$seeded"
   fi
 else
   WS="$WS_SRC"
-  "$CODEMAN/bin/reset-state" "$SANDBOX"
+  "$VSTERM/bin/reset-state" "$SANDBOX"
 fi
 
-"$CODEMAN/bin/seed-state" "$SANDBOX" || say warn "launch: seed-state failed (continuing)" >&2
+"$VSTERM/bin/seed-state" "$SANDBOX" || say warn "launch: seed-state failed (continuing)" >&2
 
 # disable unneeded builtins for a leaner instance (per-launch; never touches global)
 disable_args=()
-DLIST="$CODEMAN/extensions-disabled.txt"
+DLIST="$VSTERM/extensions-disabled.txt"
 if [ -f "$DLIST" ]; then
   while IFS= read -r line; do
     id="${line%%#*}"; id="${id//[[:space:]]/}"
@@ -114,8 +123,16 @@ if [ -f "$DLIST" ]; then
   done < "$DLIST"
 fi
 
+# Re-apply the CSS patch on every launch (cheap, idempotent, atomic) so edits to
+# User/vsterm.css land with just a relaunch — the download stays gated by `make code`.
+# Only meaningful for the managed copy (skip when falling back to system `code`).
+if [ "$CODE" != "code" ]; then
+  "$VSTERM/bin/managed-code" patch >/dev/null 2>&1 \
+    || say warn "launch: managed-code patch failed (continuing with possibly-stale CSS)"
+fi
+
 say good "launch: starting '$V' → $SANDBOX"
-exec code \
+exec "$CODE" \
   --user-data-dir="$SANDBOX" \
   --extensions-dir="$EXTDIR" \
   "${disable_args[@]}" \

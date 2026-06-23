@@ -1,7 +1,7 @@
 {
     "editor.fontSize": 17,
     "window.title": "${profileName}${separator}${dirty}${activeEditorShort}${separator}${rootName}",
-    // custom title bar so per-variant titleBar color customizations actually render
+    // custom title bar so per-spec titleBar color customizations actually render
     "window.titleBarStyle": "custom",
     // --- declutter the title bar ---
     "window.menuBarVisibility": "compact",   // File/Edit/… collapse into one hamburger
@@ -43,7 +43,7 @@
         "terminal.background": "#191919",
         "terminal.foreground": "#A7A7A7",
         "terminalCursor.background": "#A7A7A7",
-        "terminalCursor.foreground": "#A7A7A7",
+        "terminalCursor.foreground": "#0c8f60",
         "terminal.ansiBlack": "#191919",
         "terminal.ansiBlue": "#639EE4",
         "terminal.ansiBrightBlack": "#5F5A60",
@@ -81,7 +81,11 @@
     "terminal.integrated.mouseWheelZoom": true,
     "terminal.integrated.tabs.location": "left",
     "terminal.integrated.copyOnSelection": true,
+    "terminal.integrated.cursorBlinking": true,
     "terminal.integrated.cwd": "/home/matt/code",
+    // custom terminal/editor-group CSS (User/vsterm.css) is INLINED into the vsterm-managed
+    // VS Code's workbench.html by bin/managed-code — no extension, no global patch, no
+    // per-window "Enable Custom CSS" step. Set it up once with `make code`.
     "terminal.integrated.tabs.enabled": true,
     "terminal.integrated.tabs.title": "${process}${separator}${cwdFolder}",
     "terminal.integrated.defaultLocation": "view",

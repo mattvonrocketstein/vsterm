@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "codeman"
+name = "vsterm"
 version = "0.1.0"
 description = "VS Code sandbox manager / launcher / bootstrapper"
 readme = "README.md"
@@ -16,10 +16,10 @@ dependencies = ["rich>=13", "json5>=0.9"]
 dev = ["pytest>=7", "tox>=4"]
 
 [project.scripts]
-codeman-logs = "codeman.logs:main"
+vsterm-logs = "vsterm.logs:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["codeman"]
+packages = ["vsterm"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

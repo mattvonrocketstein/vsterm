@@ -1,0 +1,76 @@
+/* vsterm custom terminal styling — INLINED into the vsterm-managed VS Code's
+   workbench.html by bin/managed-code (set up with `make code`). No extension and no
+   global-install patch: the managed copy is private to vsterm and shared by all specs.
+   Edit this file, then just relaunch the spec — bin/launch re-applies the patch on every
+   launch — and reload the window. (`make code` only handles the one-time download.) */
+.terminal {
+    border-left: 1px solid #b0b0b0;
+    padding-left: 1em;
+    opacity: 1;
+}
+.terminal:not(.focus) {
+    border-color: transparent;
+    opacity: 0.5;
+}
+
+/* --- per-editor-group tab bar color ---------------------------------------
+   Give every editor group (quadrant) a distinct tab-bar accent so each cell
+   of the 2x2 grid is identifiable at a glance. There is no per-group color
+   API (workbench.colorCustomizations is window-global), so this is done in
+   CSS by grid position. The editor grid nests as a horizontal root split
+   (the columns) whose views each contain a vertical split (the rows); we
+   color each leaf group's tab bar (.title) by (column, row). The palette is
+   in column-major order — NW, SW, NE, SE — matching layout.py's group order. */
+
+/* base: a thin colored under-line on every tab bar (fallback when a layout
+   isn't the canonical 2x2, e.g. a single group or an unsplit window) */
+.monaco-workbench .editor-group-container > .title {
+    /* border-bottom: 2px solid orange; */
+}
+
+/* IMPORTANT: the editor grid is a grid-view built on nested monaco split-views, and there
+   is a .monaco-scrollable-element BETWEEN each .monaco-split-view2 and its
+   .split-view-container — so the old `split-view2 > split-view-container` (direct child)
+   matched nothing. We anchor under .part.editor, walk the root horizontal split to a column
+   (nth-child C), then its nested vertical split to a row (nth-child R), to each leaf's
+   .title. Column-major: NW, SW, NE, SE — matching layout.py's group order.
+   !important is REQUIRED: VS Code paints .title with the themed editorGroupHeader.tabsBackground
+   (an opaque !important rule), so a plain declaration is overridden and shows nothing.
+   Verified against the live DOM (bin/managed-code + CDP). */
+.part.editor .monaco-split-view2.horizontal > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(1)
+    .monaco-split-view2.vertical > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(1)
+    > .editor-group-container > .title { /* NW */
+    background-color: rgba(0, 255, 170, 0.1) !important;
+}
+.part.editor .monaco-split-view2.horizontal > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(1)
+    .monaco-split-view2.vertical > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(2)
+    > .editor-group-container > .title { /* SW */
+    background-color: rgba(242, 193, 78, 0.1) !important;
+}
+.part.editor .monaco-split-view2.horizontal > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(2)
+    .monaco-split-view2.vertical > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(1)
+    > .editor-group-container > .title { /* NE */
+    background-color: rgba(167, 139, 250, 0.1) !important;
+}
+.part.editor .monaco-split-view2.horizontal > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(2)
+    .monaco-split-view2.vertical > .monaco-scrollable-element > .split-view-container > .split-view-view:nth-child(2)
+    > .editor-group-container > .title { /* SE */
+    background-color: rgba(255, 107, 129, 0.1) !important;
+}
+
+/* --- active editor group: tint the tab bar of the FOCUSED quadrant -----------------
+   `.editor-group-container.active > .title` is VS Code's own marker for the active group.
+   Monochrome: a translucent-white overlay lightens the dark default rather than coloring it.
+   !important because the per-quadrant tints above use far deeper (higher-specificity)
+   selectors, which would otherwise win. Tweak the alpha to taste. */
+.monaco-workbench .editor-group-container.active > .title {
+    background-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* ...and the active TAB within that focused group: a top accent bar + stronger fill.
+   box-shadow (inset) draws the top bar without the layout shift a real border-top causes;
+   it also overrides VS Code's own .tab-border-top-container mechanism. */
+.monaco-workbench .editor-group-container.active > .title .tabs-container > .tab.active {
+    box-shadow: inset 0 2px 0 0 #d0d0d0 !important;
+    background-color: rgba(255, 255, 255, 0.14) !important;
+}

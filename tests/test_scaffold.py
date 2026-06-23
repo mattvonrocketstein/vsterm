@@ -1,13 +1,13 @@
-"""Scaffolding a new variant must preserve JSON5 (comments/commas) and stay parseable."""
-from codeman import config, scaffold
+"""Scaffolding a new spec must preserve JSON5 (comments/commas) and stay parseable."""
+from vsterm import config, scaffold
 
 NEW = {"name": "zztest", "out": "workspaces/zztest.code-workspace", "termsPerQuad": 1, "cwd": "/tmp/zz"}
 
 
 def _check(sample):
-    out = scaffold.add_variant(sample, NEW)
+    out = scaffold.add_spec(sample, NEW)
     cfg = config.loads(out)  # must still parse as JSON5
-    names = [v["name"] for v in cfg["variants"]]
+    names = [v["name"] for v in cfg["specs"]]
     assert names[-1] == "zztest"  # appended at the end
     return out, names
 
@@ -16,7 +16,7 @@ def test_append_with_trailing_comma_and_comments():
     sample = """{
     // a doc comment
     "useFolder": false,
-    "variants": [
+    "specs": [
         { "name": "a", "out": "o", "cwd": "c" },
         { "name": "b", "out": "o2", "cwd": "c2" },
     ],
@@ -28,12 +28,12 @@ def test_append_with_trailing_comma_and_comments():
 
 
 def test_append_without_trailing_comma():
-    sample = '{ "variants": [ { "name": "a", "out": "o", "cwd": "c" } ] }'
+    sample = '{ "specs": [ { "name": "a", "out": "o", "cwd": "c" } ] }'
     _check(sample)
 
 
 def test_append_to_empty_array():
-    sample = '{ "variants": [] }'
+    sample = '{ "specs": [] }'
     _, names = _check(sample)
     assert names == ["zztest"]
 
@@ -41,7 +41,7 @@ def test_append_to_empty_array():
 def test_nested_arrays_dont_confuse_close_detection():
     # automation arrays contain '[' / ']' — the close-finder must match the right bracket
     sample = """{
-    "variants": [
+    "specs": [
         { "name": "a", "cwd": "c", "automation": { "LHS": ["echo hi"] } },
     ],
 }

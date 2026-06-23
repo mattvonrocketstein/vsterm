@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # Dump version / diagnostic details for a managed sandbox: editor version, the
 # runtime + platform it depends on, and the shared extensions set.
-# Usage: version-info [variant]   (default: base)
+# Usage: version-info [spec]   (default: base)
 # All read-only and best-effort (no -e: keep going if a probe fails).
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 V="${1:-base}"
-SANDBOX="$HOME/.vscode-terminal-$V"
+SANDBOX="$HOME/.vsterm.$V"
 EXTDIR="$HERE/extensions"
 CODE="${CODE:-code}"
 run_code() { "$CODE" --user-data-dir="$SANDBOX" --extensions-dir="$EXTDIR" "$@"; }
 section() { printf '\n=== %s ===\n' "$1"; }
 
 section "Instance"
-echo "variant       : $V"
+echo "spec       : $V"
 echo "sandbox (udd) : $SANDBOX"
 echo "extensions-dir: $EXTDIR  (shared)"
 echo "timestamp     : $(date -Iseconds 2>/dev/null || date)"

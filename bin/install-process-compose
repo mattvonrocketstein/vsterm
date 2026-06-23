@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Install process-compose (https://github.com/F1bonacc1/process-compose) if it isn't
-# already on PATH. This is codeman's adopted per-project process manager: lightweight,
+# already on PATH. This is vsterm's adopted per-project process manager: lightweight,
 # foreground (no daemon), single binary, file-config (process-compose.yaml).
 #
-# Idempotent: a no-op when already installed. codeman is a text-only/reproducible repo,
+# Idempotent: a no-op when already installed. vsterm is a text-only/reproducible repo,
 # so we FETCH the release binary on demand rather than vendoring it. Override the install
 # dir with PC_BINDIR (default ~/.local/bin) or pin a version with PC_VERSION (e.g. v1.116.0).
 set -euo pipefail

@@ -1,4 +1,4 @@
-"""Sanity-check the codeman-automation extension manifest stays wired."""
+"""Sanity-check the vsterm-automation extension manifest stays wired."""
 import json
 import os
 
@@ -12,30 +12,47 @@ def test_extension_manifest_is_wired():
     assert "onStartupFinished" in pkg["activationEvents"]
     cmds = {c["command"] for c in pkg["contributes"]["commands"]}
     assert {
-        "codeman.focusTerminal",
-        "codeman.runAutomation",
-        "codeman.runProcessCompose",
+        "vsterm.focusTerminal",
+        "vsterm.runAutomation",
+        "vsterm.runConventions",
     } <= cmds
-    assert "codeman.automation" in pkg["contributes"]["configuration"]["properties"]
+    props = pkg["contributes"]["configuration"]["properties"]
+    assert "vsterm.automation" in props and "vsterm.events" in props
+    assert "vsterm.conventions" in props
+
+
+def test_event_map_is_wired():
+    src = open(os.path.join(EXT, "extension.js")).read()
+    # generic event -> action map keyed on VS Code lifecycle events
+    assert "vsterm.events" in src or 'get("events")' in src
+    assert "onDidChangeWindowState" in src  # window focus/blur hook
+    assert "fireEvent" in src and "runEventActions" in src
 
 
 def test_extension_entrypoint_exists():
     assert os.path.exists(os.path.join(EXT, "extension.js"))
 
 
-def test_compose_automation_convention_is_wired():
+def test_conventions_are_config_driven():
+    # global tab conventions live in package.json defaults (not hardcoded in extension.js)
+    pkg = json.load(open(os.path.join(EXT, "package.json")))
+    conv = pkg["contributes"]["configuration"]["properties"]["vsterm.conventions"]["default"]
+    # an "automation" tab starts the process-compose stack; a "robot" tab launches claude
+    assert conv["automation"] == ["process-compose --no-server up"]
+    assert conv["robot"] == ["claude"]
+    # the extension reads the conventions map and fires it on tab appearance
     src = open(os.path.join(EXT, "extension.js")).read()
-    # an "automation" tab triggers the process-compose convention
-    assert 'COMPOSE_TAB = "automation"' in src
-    assert "process-compose --no-server up" in src
-    assert "process-compose.yaml" in src and "process-compose.yml" in src
+    assert 'get("conventions")' in src
+    assert "conventionWatchers" in src and "watchTerminalAppearance" in src
 
 
 def test_compose_uses_no_server():
-    src = open(os.path.join(EXT, "extension.js")).read()
-    # --no-server => no TCP 8080 to collide on across concurrent variants
-    assert "--no-server" in src
+    # --no-server => no TCP 8080 to collide on across concurrent specs
+    pkg = json.load(open(os.path.join(EXT, "package.json")))
+    conv = pkg["contributes"]["configuration"]["properties"]["vsterm.conventions"]["default"]
+    assert any("--no-server" in c for c in conv["automation"])
     # the unix-socket experiment was rolled back
+    src = open(os.path.join(EXT, "extension.js")).read()
     assert "PC_SOCKET_PATH" not in src and "composeSocketPath" not in src
 
 

@@ -1,6 +1,6 @@
-"""Smoke-test the bin/build-variants CLI + generated workspace files.
+"""Smoke-test the bin/build-specs CLI + generated workspace files.
 
-Variant names are derived from the live config (it's user-edited) rather than hardcoded.
+Spec names are derived from the live config (it's user-edited) rather than hardcoded.
 """
 import json
 import os
@@ -9,10 +9,10 @@ import sys
 
 import pytest
 
-from codeman import config
+from vsterm import config
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BV = os.path.join(ROOT, "bin", "build-variants")
+BV = os.path.join(ROOT, "bin", "build-specs")
 
 
 def _bv(*args):
@@ -21,8 +21,8 @@ def _bv(*args):
     return r.stdout
 
 
-def _variants():
-    return config.load(os.path.join(ROOT, "variants", "variants.json"))["variants"]
+def _specs():
+    return config.load(os.path.join(ROOT, "specs", "specs.json"))["specs"]
 
 
 def _load_ws(name):
@@ -32,22 +32,22 @@ def _load_ws(name):
 
 def test_names_and_list_agree():
     names = _bv("--names").split()
-    assert names == [v["name"] for v in _variants()]
+    assert names == [v["name"] for v in _specs()]
     out = _bv("--list")
     for n in names:
         assert n in out
 
 
 def test_out_and_cwd_queries():
-    v = _variants()[0]
+    v = _specs()[0]
     assert _bv("--out", v["name"]).strip() == v["out"]
     assert _bv("--cwd", v["name"]).strip() == v["cwd"]
 
 
 def test_noboot_strips_tasks_but_keeps_persistence():
-    persist = [v for v in _variants() if v.get("persist")]
+    persist = [v for v in _specs() if v.get("persist")]
     if not persist:
-        pytest.skip("no persist variant configured")
+        pytest.skip("no persist spec configured")
     j = json.loads(_bv("--noboot", persist[0]["name"]))
     assert "tasks" not in j
     assert j["settings"]["terminal.integrated.enablePersistentSessions"] is True
@@ -55,13 +55,13 @@ def test_noboot_strips_tasks_but_keeps_persistence():
 
 def test_generate_produces_valid_workspaces():
     _bv()  # regenerate (deterministic; identical to committed)
-    grid = [v for v in _variants() if v.get("layout", "grid") == "grid"]
+    grid = [v for v in _specs() if v.get("layout", "grid") == "grid"]
     if grid:
         v = grid[0]
         cmds = _load_ws(v["name"])["tasks"]["inputs"][0]["args"]["commands"]
         assert cmds.count("workbench.action.createTerminalEditor") == 4 * int(v.get("termsPerQuad", 1))
-    spiral = [v for v in _variants() if v.get("layout") == "spiral"]
-    if spiral:
-        cmds = _load_ws(spiral[0]["name"])["tasks"]["inputs"][0]["args"]["commands"]
+    captured = [v for v in _specs() if v.get("layout") == "captured"]
+    if captured:
+        cmds = _load_ws(captured[0]["name"])["tasks"]["inputs"][0]["args"]["commands"]
         assert any(isinstance(c, dict) and c.get("command") == "vscode.setEditorLayout"
                    for c in cmds)

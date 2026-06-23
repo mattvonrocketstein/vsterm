@@ -1,30 +1,43 @@
 {
-  "name": "codeman-automation",
-  "displayName": "codeman automation",
-  "description": "Run per-tab startup commands and focus terminals by name (codeman-managed).",
-  "publisher": "codeman",
+  "name": "vsterm-automation",
+  "displayName": "vsterm automation",
+  "description": "Run per-tab startup commands and focus terminals by name (vsterm-managed).",
+  "publisher": "vsterm",
   "version": "0.1.0",
   "engines": { "vscode": "^1.80.0" },
   "main": "./extension.js",
   "activationEvents": ["onStartupFinished"],
   "contributes": {
     "commands": [
-      { "command": "codeman.focusTerminal", "title": "codeman: Focus Terminal by Name" },
-      { "command": "codeman.runAutomation", "title": "codeman: Run Startup Automation" },
-      { "command": "codeman.runProcessCompose", "title": "codeman: Re-run process-compose in automation tab" }
+      { "command": "vsterm.focusTerminal", "title": "vsterm: Focus Terminal by Name" },
+      { "command": "vsterm.runAutomation", "title": "vsterm: Run Startup Automation" },
+      { "command": "vsterm.runConventions", "title": "vsterm: Re-run tab conventions" }
     ],
     "configuration": {
-      "title": "codeman",
+      "title": "vsterm",
       "properties": {
-        "codeman.automation": {
+        "vsterm.conventions": {
+          "type": "object",
+          "default": {
+            "automation": ["process-compose --no-server up"],
+            "robot": ["claude"]
+          },
+          "markdownDescription": "Global, zero-config tab conventions: map of terminal tab name (matched case-insensitively) → array of shell commands run in that tab whenever it appears. Applies to every spec. Defaults: an `automation` tab starts the process-compose stack; a `robot` tab launches `claude`. Override per-workspace to change or extend."
+        },
+        "vsterm.automation": {
           "type": "object",
           "default": {},
-          "markdownDescription": "Map of terminal tab name → array of shell commands to run in that named terminal on startup. Set per-variant in variants.json; codeman injects it into the workspace settings."
+          "markdownDescription": "Map of terminal tab name → array of shell commands to run in that named terminal on startup. Set per-spec in specs.json; vsterm injects it into the workspace settings."
         },
-        "codeman.automationFocus": {
+        "vsterm.automationFocus": {
           "type": "string",
           "default": "",
           "markdownDescription": "Terminal name to focus after all startup automation has run."
+        },
+        "vsterm.events": {
+          "type": "object",
+          "default": {},
+          "markdownDescription": "Map of VS Code lifecycle event → actions. Events: `onStartup`, `onWindowFocus`, `onWindowBlur`, `onTerminalOpen`, `onTerminalClose`, `onTerminalFocus`. Each action is a string: `command:<id> [arg]` runs a VS Code command; anything else (optionally `send:`-prefixed) is sent into the active terminal."
         }
       }
     }

@@ -2,7 +2,7 @@
 import json
 import os
 
-from codeman import config
+from vsterm import config
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -32,8 +32,8 @@ def test_fallback_normalizer_is_stdlib_only():
     assert json.loads(cleaned) == {"a": 1}
 
 
-def test_real_variants_config_loads():
-    cfg = config.load(os.path.join(ROOT, "variants", "variants.json"))
-    assert isinstance(cfg.get("variants"), list) and cfg["variants"]
-    for v in cfg["variants"]:
+def test_real_specs_config_loads():
+    cfg = config.load(os.path.join(ROOT, "specs", "specs.json"))
+    assert isinstance(cfg.get("specs"), list) and cfg["specs"]
+    for v in cfg["specs"]:
         assert v.get("name") and v.get("out") and v.get("cwd")

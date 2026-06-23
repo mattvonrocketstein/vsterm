@@ -6,7 +6,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LIST="$HERE/extensions.txt"
 UDD="$HERE/.cli-udd"                  # throwaway user-data-dir for the CLI
-mkdir -p "$HERE/extensions" "$UDD"    # extensions/ is the SHARED set for all variants
+mkdir -p "$HERE/extensions" "$UDD"    # extensions/ is the SHARED set for all specs
 
 [ -f "$LIST" ] || { echo "no extensions.txt — nothing to install"; exit 0; }
 

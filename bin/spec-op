@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Variant operations behind the copy/ move/ snap/ freeze/ thaw make targets.
+"""Spec operations behind the copy/ move/ snap/ freeze/ thaw make targets.
 
-  variant-op copy   <src> <dest>           # duplicate the DEFINITION (no capture, no stop)
-  variant-op move   <src> <dest>           # rename (entry + sandbox + workspace)
-  variant-op snap   <src> [dest] [--force] # capture src's CURRENT live layout (any state)
-  variant-op freeze <src> [dest] [--force] # thawed -> frozen (transition; errors if frozen)
-  variant-op thaw   <src> [dest]           # frozen -> thawed (in place, or to a new dest)
+  spec-op copy   <src> <dest>           # duplicate the DEFINITION (no capture, no stop)
+  spec-op move   <src> <dest>           # rename (entry + sandbox + workspace)
+  spec-op snap   <src> [dest] [--force] # capture src's CURRENT live layout (any state)
+  spec-op freeze <src> [dest] [--force] # thawed -> frozen (transition; errors if frozen)
+  spec-op thaw   <src> [dest]           # frozen -> thawed (in place, or to a new dest)
 
 frozen = reverts to its layout every launch (non-persist); thawed = persist (sticks).
 copy duplicates the STORED layout; snap re-reads the live window. Both freeze and snap
@@ -20,17 +20,17 @@ import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
-from codeman import ops, scaffold  # noqa: E402
-from codeman.capture import capture_from_sandbox  # noqa: E402
-from codeman.config import load as load_config, loads  # noqa: E402
+from vsterm import ops, scaffold  # noqa: E402
+from vsterm.capture import capture_from_sandbox  # noqa: E402
+from vsterm.config import load as load_config, loads, specs_src  # noqa: E402
 
-SRC_FILE = os.path.join(HERE, "variants", "variants.json")
+SRC_FILE = specs_src(HERE)
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
 def _say(style, msg):
     try:
-        from codeman.console import console
+        from vsterm.console import console
 
         console.print(msg, style=style, markup=False, highlight=False)
     except Exception:  # pragma: no cover
@@ -61,7 +61,7 @@ def _write(text):
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="variant-op")
+    ap = argparse.ArgumentParser(prog="spec-op")
     ap.add_argument("op", choices=["copy", "move", "remove", "snap", "freeze", "thaw"])
     ap.add_argument("src")
     ap.add_argument("dest", nargs="?")
@@ -71,13 +71,13 @@ def main():
 
     for nm in [a.src] + ([a.dest] if a.dest else []):
         if not NAME_RE.match(nm):
-            _die(f"{a.op}: invalid variant name '{nm}' (use [A-Za-z0-9._-])")
+            _die(f"{a.op}: invalid spec name '{nm}' (use [A-Za-z0-9._-])")
 
-    variants = load_config(SRC_FILE)["variants"]
-    by_name = {v.get("name"): v for v in variants}
+    specs = load_config(SRC_FILE)["specs"]
+    by_name = {v.get("name"): v for v in specs}
     src = by_name.get(a.src)
     if src is None:
-        _die(f"{a.op}: unknown variant '{a.src}' — create it first (make create/{a.src})")
+        _die(f"{a.op}: unknown spec '{a.src}' — create it first (make create/{a.src})")
 
     in_place = a.dest is None or a.dest == a.src
     dest_name = a.src if in_place else a.dest
@@ -87,8 +87,8 @@ def main():
     text = open(SRC_FILE).read()
 
     if a.op == "remove":
-        sandbox = os.path.expanduser(f"~/.vscode-terminal-{a.src}")
-        _write(scaffold.remove_variant(text, a.src))
+        sandbox = os.path.expanduser(f"~/.vsterm.{a.src}")
+        _write(scaffold.remove_spec(text, a.src))
         old_ws = os.path.join(HERE, "workspaces", f"{a.src}.code-workspace")
         if os.path.exists(old_ws):
             os.remove(old_ws)
@@ -99,7 +99,7 @@ def main():
         except Exception:
             pass
         shutil.rmtree(sandbox, ignore_errors=True)
-        _say("good", f"remove: deleted variant '{a.src}' (entry + workspace + sandbox)")
+        _say("good", f"remove: deleted spec '{a.src}' (entry + workspace + sandbox)")
         return
 
     if a.op == "copy":
@@ -107,7 +107,7 @@ def main():
             _die("copy: needs a destination (copy/<src>/<dest>)")
         if a.dest == a.src:
             _die(f"copy: '{a.dest}' already exists — remove it first (make remove/{a.dest})")
-        _write(scaffold.add_variant(text, ops.copied_entry(src, a.dest)))
+        _write(scaffold.add_spec(text, ops.copied_entry(src, a.dest)))
         _say("good", f"copy: '{a.src}' -> '{a.dest}'")
 
     elif a.op == "move":
@@ -115,16 +115,16 @@ def main():
             _die("move: needs a destination (move/<src>/<dest>)")
         if a.dest == a.src:
             _die(f"move: source and destination are the same ('{a.src}')")
-        src_sb = os.path.expanduser(f"~/.vscode-terminal-{a.src}")
+        src_sb = os.path.expanduser(f"~/.vsterm.{a.src}")
         pid = _running(src_sb)
         if pid:
             _die(f"move: '{a.src}' is running (pid {pid}) — stop it first: make stop/{a.src}")
         # rename the entry in place (preserves its position + surrounding comments)
-        _write(scaffold.replace_variant(text, a.src, ops.copied_entry(src, a.dest)))
+        _write(scaffold.replace_spec(text, a.src, ops.copied_entry(src, a.dest)))
         old_ws = os.path.join(HERE, "workspaces", f"{a.src}.code-workspace")
         if os.path.exists(old_ws):
             os.remove(old_ws)  # regenerated as <dest> by the following build
-        dst_sb = os.path.expanduser(f"~/.vscode-terminal-{a.dest}")
+        dst_sb = os.path.expanduser(f"~/.vsterm.{a.dest}")
         if os.path.isdir(src_sb):
             if os.path.exists(dst_sb):
                 _say("warn", f"move: a sandbox for '{a.dest}' already exists — left '{a.src}' "
@@ -133,15 +133,15 @@ def main():
                 shutil.move(src_sb, dst_sb)
                 # persist layout is keyed to the workspace path (which changed) -> re-seed
                 try:
-                    os.remove(os.path.join(dst_sb, ".codeman-seeded"))
+                    os.remove(os.path.join(dst_sb, ".vsterm-seeded"))
                 except OSError:
                     pass
         _say("good", f"move: '{a.src}' -> '{a.dest}'")
 
     elif a.op == "snap":
-        # capture the CURRENT live layout of any variant (frozen or thawed) into a captured
+        # capture the CURRENT live layout of any spec (frozen or thawed) into a captured
         # recipe — in place (refresh its snapshot) or to a new dest.
-        sandbox = os.path.expanduser(f"~/.vscode-terminal-{a.src}")
+        sandbox = os.path.expanduser(f"~/.vsterm.{a.src}")
         pid = _running(sandbox)
         if pid and not a.force:
             _say("warn", f"snap: stopping running '{a.src}' (pid {pid}) to capture its current layout…")
@@ -153,16 +153,16 @@ def main():
             _die(f"snap: could not capture layout — {e}")
         new = ops.frozen_entry(src, dest_name, editor_layout, groups)
         if in_place:
-            _write(scaffold.replace_variant(text, a.src, new))
+            _write(scaffold.replace_spec(text, a.src, new))
             _say("good", f"snap: '{a.src}' re-captured in place ({len(groups)} groups)")
         else:
-            _write(scaffold.add_variant(text, new))
+            _write(scaffold.add_spec(text, new))
             _say("good", f"snap: '{a.src}' -> '{a.dest}' ({len(groups)} groups)")
 
     elif a.op == "freeze":
         if ops.is_frozen(src):
             _die(f"freeze: '{a.src}' is already frozen")
-        sandbox = os.path.expanduser(f"~/.vscode-terminal-{a.src}")
+        sandbox = os.path.expanduser(f"~/.vsterm.{a.src}")
         pid = _running(sandbox)
         if pid and not a.force:
             _say("warn", f"freeze: stopping running '{a.src}' (pid {pid}) to flush its layout…")
@@ -175,10 +175,10 @@ def main():
             _die(f"freeze: could not capture layout — {e}")
         new = ops.frozen_entry(src, dest_name, editor_layout, groups)
         if in_place:
-            _write(scaffold.replace_variant(text, a.src, new))
+            _write(scaffold.replace_spec(text, a.src, new))
             _say("good", f"freeze: '{a.src}' frozen in place ({len(groups)} groups)")
         else:
-            _write(scaffold.add_variant(text, new))
+            _write(scaffold.add_spec(text, new))
             _say("good", f"freeze: '{a.src}' -> frozen '{a.dest}' ({len(groups)} groups)")
 
     elif a.op == "thaw":
@@ -186,10 +186,10 @@ def main():
             _die(f"thaw: '{a.src}' is already thawed")
         new = ops.thawed_entry(src, dest_name)
         if in_place:
-            _write(scaffold.replace_variant(text, a.src, new))
+            _write(scaffold.replace_spec(text, a.src, new))
             _say("good", f"thaw: '{a.src}' thawed in place (persist)")
         else:
-            _write(scaffold.add_variant(text, new))
+            _write(scaffold.add_spec(text, new))
             _say("good", f"thaw: '{a.src}' -> thawed '{a.dest}' (persist)")
 
     _say("info", f"{a.op}: launch with  make {dest_name}")

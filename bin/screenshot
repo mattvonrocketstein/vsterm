@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Capture a running vsterm SPEC's window to a PNG. The window is identified by the spec's
+# --user-data-dir (~/.vsterm.<name>) read from the owning process's /proc cmdline, so it can
+# NEVER grab the wrong app — not your main editor, not another spec, not a utility window.
+# (An instance owns several X windows; only the editor window carries a "… (Workspace)"
+# title, so we prefer that one.) Usage:
+#   screenshot <name> [outfile]      (default outfile: scratch/<name>.png)
+set -euo pipefail
+
+name="${1:?usage: screenshot <name> [outfile]}"
+out="${2:-scratch/$name.png}"
+export DISPLAY="${DISPLAY:-:0}"
+
+command -v xdotool >/dev/null || { echo "screenshot: xdotool not installed" >&2; exit 1; }
+command -v import  >/dev/null || { echo "screenshot: ImageMagick 'import' not installed" >&2; exit 1; }
+
+udd="$HOME/.vsterm.$name"
+[ -d "$udd" ] || { echo "screenshot: no sandbox ~/.vsterm.$name (is '$name' a vsterm spec?)" >&2; exit 1; }
+
+# Window must belong to a process launched with EXACTLY this spec's --user-data-dir; among
+# those, prefer the titled "(Workspace)" editor window (others are titled just "code").
+# NOTE: Electron's main process rewrites argv into one space-joined string, so /proc cmdline
+# has no NUL separators — match the flag as a space-delimited token (works either way, and
+# the trailing space keeps ".vsterm.r2" from matching ".vsterm.r2x").
+wid=""; fallback=""
+for w in $(xdotool search --class code 2>/dev/null); do
+  wpid="$(xdotool getwindowpid "$w" 2>/dev/null)" || continue
+  cmd=" $(tr '\0' ' ' < "/proc/$wpid/cmdline" 2>/dev/null) "
+  case "$cmd" in *" --user-data-dir=$udd "*) ;; *) continue ;; esac
+  fallback="$w"
+  case "$(xdotool getwindowname "$w" 2>/dev/null)" in
+    *"(Workspace)") wid="$w"; break ;;
+  esac
+done
+wid="${wid:-$fallback}"
+[ -n "$wid" ] || { echo "screenshot: no running vsterm window for '$name'" >&2; exit 1; }
+
+mkdir -p "$(dirname "$out")"
+xdotool windowactivate --sync "$wid" 2>/dev/null || true
+sleep 0.4   # let the compositor finish raising/repainting before the grab
+import -window "$wid" "$out"
+echo "screenshot: wrote $out"

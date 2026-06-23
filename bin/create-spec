@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Scaffold a new variant in variants/variants.json (preserving JSON5 comments).
+"""Scaffold a new spec in specs/specs.json (preserving JSON5 comments).
 
-  create-variant <name> [--cwd DIR] [--terms N]
+  create-spec <name> [--cwd DIR] [--terms N]
 
-Defaults: grid layout, --terms 1, cwd=~/code/<name>. For richer variants (spiral,
-persist, automation, color) edit the entry in variants/variants.json afterwards.
+Defaults: grid layout, --terms 1, cwd=~/code/<name>. For richer specs (persist,
+automation, color) edit the entry in specs/specs.json afterwards.
 """
 import argparse
 import os
@@ -13,16 +13,16 @@ import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
-from codeman.config import load as load_config, loads  # noqa: E402
-from codeman.scaffold import add_variant  # noqa: E402
+from vsterm.config import load as load_config, loads, specs_src  # noqa: E402
+from vsterm.scaffold import add_spec  # noqa: E402
 
-SRC = os.path.join(HERE, "variants", "variants.json")
+SRC = specs_src(HERE)
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
 def _say(style, msg):
     try:
-        from codeman.console import console
+        from vsterm.console import console
 
         console.print(msg, style=style, markup=False, highlight=False)
     except Exception:  # pragma: no cover - console import/runtime fallback
@@ -30,23 +30,23 @@ def _say(style, msg):
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="create-variant")
+    ap = argparse.ArgumentParser(prog="create-spec")
     ap.add_argument("name")
     ap.add_argument("--cwd")
     ap.add_argument("--terms", type=int, default=1)
     args = ap.parse_args()
 
     if not NAME_RE.match(args.name):
-        _say("bad", f"create: invalid variant name '{args.name}' (use [A-Za-z0-9._-])")
+        _say("bad", f"create: invalid spec name '{args.name}' (use [A-Za-z0-9._-])")
         sys.exit(1)
 
     cfg = load_config(SRC)
-    if any(v.get("name") == args.name for v in cfg["variants"]):
-        _say("bad", f"create: variant '{args.name}' already exists — remove it first (make remove/{args.name})")
+    if any(v.get("name") == args.name for v in cfg["specs"]):
+        _say("bad", f"create: spec '{args.name}' already exists — remove it first (make remove/{args.name})")
         sys.exit(1)
 
     cwd = args.cwd or os.path.expanduser(f"~/code/{args.name}")
-    variant = {
+    spec = {
         "name": args.name,
         "out": f"workspaces/{args.name}.code-workspace",
         "termsPerQuad": args.terms,
@@ -54,7 +54,7 @@ def main():
     }
 
     text = open(SRC).read()
-    new = add_variant(text, variant)
+    new = add_spec(text, spec)
     try:
         loads(new)  # never write a file we just broke
     except Exception as e:
@@ -63,8 +63,8 @@ def main():
     with open(SRC, "w") as f:
         f.write(new)
 
-    _say("good", f"create: added variant '{args.name}' (cwd={cwd}) -> {variant['out']}")
-    _say("info", f"create: run 'make {args.name}' to launch (or edit variants.json for spiral/persist/automation)")
+    _say("good", f"create: added spec '{args.name}' (cwd={cwd}) -> {spec['out']}")
+    _say("info", f"create: run 'make {args.name}' to launch (or edit specs.json for persist/automation)")
 
 
 if __name__ == "__main__":

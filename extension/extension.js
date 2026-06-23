@@ -1,43 +1,38 @@
-// codeman-automation — event-driven, name-based terminal automation.
+// vsterm-automation — event-driven, name-based terminal automation.
 //
 // Everything is keyed on a terminal tab APPEARING, via one reusable idiom,
 // watchTerminalAppearance(predicate, action) — run `action` once per matching
 // terminal, re-armed when that terminal closes and a new match appears:
 //
-//   - process-compose convention (all variants): whenever a tab named "automation"
-//     (case-insensitive) appears, check the project for a process-compose.y(a)ml and
-//     (re)start the stack in it via `process-compose down; up`, announcing each stage.
-//   - codeman.automation map (tabName -> [commands]): whenever that named tab appears,
-//     send its commands into it.
-//   - codeman.automationFocus: focus a terminal by name once it appears.
-//   - codeman.focusTerminal / codeman.runAutomation / codeman.runProcessCompose: manual hooks.
+//   - vsterm.conventions map (tabName -> [commands], case-INsensitive): global, zero-config
+//     tab conventions shipped as package.json defaults (automation -> process-compose,
+//     robot -> claude). Whenever a matching tab appears, send its commands into it.
+//   - vsterm.automation map (tabName -> [commands], case-SENSITIVE): the same idea but set
+//     per-spec in the workspace settings.
+//   - vsterm.automationFocus: focus a terminal by name once it appears.
+//   - vsterm.focusTerminal / vsterm.runAutomation / vsterm.runConventions: manual hooks.
 //
 // Name-based (not index): works across reorders. Because the latch is keyed on the
 // Terminal object identity, a close+reopen is a fresh object and re-fires for free.
 const vscode = require("vscode");
-const fs = require("fs");
-const path = require("path");
 
-// A tab with this name (case-insensitive) triggers the process-compose convention
-// (separate from the configurable codeman.automation map).
-const COMPOSE_TAB = "automation";
-const COMPOSE_FILES = ["process-compose.yaml", "process-compose.yml"];
+// Global, zero-config tab conventions: a tab whose name (case-insensitive) matches a key runs
+// that key's commands when it appears. Defaults ship in package.json (automation -> process-
+// compose, robot -> claude). Distinct from the per-spec, case-sensitive vsterm.automation map.
+function conventionsMap() {
+  return vscode.workspace.getConfiguration("vsterm").get("conventions") || {};
+}
 
 function automationMap() {
-  return vscode.workspace.getConfiguration("codeman").get("automation") || {};
+  return vscode.workspace.getConfiguration("vsterm").get("automation") || {};
 }
 
 function focusName() {
-  return vscode.workspace.getConfiguration("codeman").get("automationFocus");
+  return vscode.workspace.getConfiguration("vsterm").get("automationFocus");
 }
 
 function findTerminal(name) {
   return vscode.window.terminals.find((t) => t.name === name);
-}
-
-function findTerminalCI(name) {
-  const lc = String(name).toLowerCase();
-  return vscode.window.terminals.find((t) => t.name.toLowerCase() === lc);
 }
 
 // --- the reusable idiom -----------------------------------------------------
@@ -45,7 +40,7 @@ function findTerminalCI(name) {
 // latch is a WeakSet keyed on the Terminal OBJECT, so:
 //   - each distinct terminal fires exactly once, and
 //   - a closed+reopened tab is a NEW object => it re-fires ("re-arm on close" for free).
-// There is no terminal-rename event in the stable API. But codeman terminals are EDITOR
+// There is no terminal-rename event in the stable API. But vsterm terminals are EDITOR
 // terminals (=tabs), so a rename changes the tab's label and fires tabGroups.onDidChangeTabs
 // — we listen on that so renaming a tab INTO a match is caught instantly (no polling timer).
 // We also re-scan on every terminal lifecycle event as a backstop. Returns a disposable with
@@ -59,7 +54,7 @@ function watchTerminalAppearance(predicate, action) {
       try {
         action(t);
       } catch (e) {
-        console.error("codeman watchTerminalAppearance:", e);
+        console.error("vsterm watchTerminalAppearance:", e);
       }
     }
   };
@@ -90,59 +85,73 @@ function watchTerminalAppearance(predicate, action) {
 // within RENAME_RESCAN_MS regardless. (Events still drive instant open/close/focus handling.)
 const RENAME_RESCAN_MS = 1000;
 
-// The project's "home" dir: the per-variant terminal cwd, else the workspace folder.
-function projectDir() {
-  const cwd = vscode.workspace.getConfiguration("terminal.integrated").get("cwd");
-  if (cwd && typeof cwd === "string") return cwd;
-  const f = vscode.workspace.workspaceFolders;
-  return f && f.length ? f[0].uri.fsPath : undefined;
-}
-
-function findComposeFile(dir) {
-  if (!dir) return undefined;
-  for (const name of COMPOSE_FILES) {
-    const p = path.join(dir, name);
-    try {
-      if (fs.existsSync(p)) return p;
-    } catch (_) {}
-  }
-  return undefined;
-}
-
-// Action for the process-compose convention: check for a process-compose.y(a)ml in the
-// project, then start the stack with `--no-server` in the given (already-matched) terminal,
-// notifying at each stage. `--no-server` disables the control server, so there's no TCP port
-// 8080 to collide on when several variants run stacks at once (and no `down` step — closing
-// the tab kills the foreground `up`).
-function runProcessCompose(term) {
-  const info = (m) => vscode.window.showInformationMessage(`codeman: ${m}`);
-  const warn = (m) => vscode.window.showWarningMessage(`codeman: ${m}`);
-
-  info(`'${COMPOSE_TAB}' tab found — checking for process-compose config…`);
-  const dir = projectDir();
-  const file = findComposeFile(dir);
-  if (!file) {
-    warn(`no process-compose.y(a)ml in ${dir || "the project dir"} — skipping process-compose`);
-    return;
-  }
-  info(`found ${path.basename(file)} — starting the stack`);
+// Action for a vsterm.conventions entry: focus the matched terminal and send each of the
+// convention's commands into it. The default conventions are the process-compose stack
+// (`process-compose --no-server up` — `--no-server` disables the control server so there's no
+// TCP 8080 to collide on across concurrent specs) and `claude` for a "robot" tab.
+function runConvention(name, cmds, term) {
+  vscode.window.showInformationMessage(`vsterm: '${name}' tab found — running convention`);
   term.show();
-  info("starting stack: process-compose --no-server up");
-  term.sendText("process-compose --no-server up", true);
-  info("process-compose automation complete");
+  cmds.forEach((c) => term.sendText(String(c), true));
+}
+
+// --- generic event -> action map (vsterm.events) -----------------------------
+// Config example:
+//   "vsterm.events": {
+//     "onWindowFocus":  ["command:vsterm.runConventions"],
+//     "onTerminalClose":["echo a terminal closed"],
+//     "onStartup":      ["command:vsterm.focusTerminal LHS"]
+//   }
+// Each action is a string: "command:<id> [arg]" runs a VS Code command (one optional string
+// arg); anything else (optionally "send:"-prefixed) is sent into the ACTIVE terminal.
+// Events: onStartup, onWindowFocus, onWindowBlur, onTerminalOpen, onTerminalClose, onTerminalFocus.
+function eventsMap() {
+  return vscode.workspace.getConfiguration("vsterm").get("events") || {};
+}
+
+function runEventActions(actions) {
+  for (const a of Array.isArray(actions) ? actions : [actions]) {
+    const s = String(a);
+    if (s.startsWith("command:")) {
+      const rest = s.slice("command:".length).trim();
+      const sp = rest.indexOf(" ");
+      if (sp === -1) vscode.commands.executeCommand(rest);
+      else vscode.commands.executeCommand(rest.slice(0, sp), rest.slice(sp + 1));
+    } else {
+      const t = vscode.window.activeTerminal;
+      if (t) t.sendText(s.startsWith("send:") ? s.slice("send:".length) : s, true);
+    }
+  }
+}
+
+function fireEvent(name) {
+  const actions = eventsMap()[name];
+  if (!actions) return;
+  try {
+    runEventActions(actions);
+  } catch (e) {
+    console.error("vsterm event", name, e);
+  }
 }
 
 function activate(context) {
   const D = context.subscriptions;
 
-  // Use 1 — process-compose convention (all variants, zero config).
-  const composeWatcher = watchTerminalAppearance(
-    (t) => t.name.toLowerCase() === COMPOSE_TAB,
-    runProcessCompose
-  );
-  D.push(composeWatcher);
+  // Use 1 — vsterm.conventions: global, case-insensitive tab name -> commands (package.json
+  // defaults: automation -> process-compose, robot -> claude). Fires when the tab appears.
+  const conventions = conventionsMap();
+  const conventionWatchers = Object.keys(conventions).map((name) => {
+    const cmds = Array.isArray(conventions[name]) ? conventions[name] : [conventions[name]];
+    const lc = name.toLowerCase();
+    const w = watchTerminalAppearance(
+      (t) => t.name.toLowerCase() === lc,
+      (t) => runConvention(name, cmds, t)
+    );
+    D.push(w);
+    return w;
+  });
 
-  // Use 2 — codeman.automation map: each named tab runs its commands when it appears.
+  // Use 2 — vsterm.automation map: each named tab runs its commands when it appears.
   const fired = new Set(); // names that fired ≥once (for drift detection)
   const map = automationMap();
   const mapWatchers = Object.keys(map).map((name) => {
@@ -158,7 +167,7 @@ function activate(context) {
     return w;
   });
 
-  // Use 3 — codeman.automationFocus: focus the target terminal once it appears.
+  // Use 3 — vsterm.automationFocus: focus the target terminal once it appears.
   const want = focusName();
   let focused = false;
   let focusWatcher = null;
@@ -175,10 +184,22 @@ function activate(context) {
     D.push(focusWatcher);
   }
 
+  // Use 4 — generic event -> action map (vsterm.events): wire VS Code lifecycle events to
+  // configured actions. (Per-pane mouse-hover focus has no API, but WINDOW focus does.)
+  fireEvent("onStartup");
+  D.push(
+    vscode.window.onDidChangeWindowState((st) =>
+      fireEvent(st.focused ? "onWindowFocus" : "onWindowBlur")
+    )
+  );
+  D.push(vscode.window.onDidOpenTerminal(() => fireEvent("onTerminalOpen")));
+  D.push(vscode.window.onDidCloseTerminal(() => fireEvent("onTerminalClose")));
+  D.push(vscode.window.onDidChangeActiveTerminal(() => fireEvent("onTerminalFocus")));
+
   // Shared rename backstop: one cheap timer re-scans every watcher so a renamed tab is picked
   // up within ~1s even though VS Code fires no rename event (the events above still give
   // instant handling for open/close/focus).
-  const watchers = [composeWatcher, ...mapWatchers];
+  const watchers = [...conventionWatchers, ...mapWatchers];
   if (focusWatcher) watchers.push(focusWatcher);
   const renameTick = setInterval(() => watchers.forEach((w) => w.rescan()), RENAME_RESCAN_MS);
   D.push({ dispose: () => clearInterval(renameTick) });
@@ -194,7 +215,7 @@ function activate(context) {
     if (!problems.length) return;
     vscode.window
       .showWarningMessage(
-        `codeman automation: ${problems.join("; ")} — tab names may have drifted.`,
+        `vsterm automation: ${problems.join("; ")} — tab names may have drifted.`,
         "Re-run"
       )
       .then((sel) => {
@@ -208,26 +229,22 @@ function activate(context) {
 
   // Manual: re-run the map automation + focus (clear latches, re-fire for current tabs).
   D.push(
-    vscode.commands.registerCommand("codeman.runAutomation", () => {
+    vscode.commands.registerCommand("vsterm.runAutomation", () => {
       focused = false;
       mapWatchers.forEach((w) => w.reset());
       if (focusWatcher) focusWatcher.reset();
     })
   );
 
-  // Manual: re-run the process-compose convention in the current "automation" tab.
+  // Manual: re-run the conventions (clear latches, re-fire for the current tabs).
   D.push(
-    vscode.commands.registerCommand("codeman.runProcessCompose", () => {
-      if (!findTerminalCI(COMPOSE_TAB)) {
-        vscode.window.showWarningMessage(`codeman: no '${COMPOSE_TAB}' tab open`);
-        return;
-      }
-      composeWatcher.reset();
+    vscode.commands.registerCommand("vsterm.runConventions", () => {
+      conventionWatchers.forEach((w) => w.reset());
     })
   );
 
   D.push(
-    vscode.commands.registerCommand("codeman.focusTerminal", async (name) => {
+    vscode.commands.registerCommand("vsterm.focusTerminal", async (name) => {
       if (!name) {
         const names = vscode.window.terminals.map((t) => t.name);
         name = await vscode.window.showQuickPick(names, {
@@ -237,7 +254,7 @@ function activate(context) {
       if (!name) return;
       const term = findTerminal(name);
       if (term) term.show();
-      else vscode.window.showWarningMessage(`codeman: no terminal named "${name}"`);
+      else vscode.window.showWarningMessage(`vsterm: no terminal named "${name}"`);
     })
   );
 }

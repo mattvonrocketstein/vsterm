@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from codeman import capture
+from vsterm import capture
 
 
 def _leaf(title, size):
@@ -56,10 +56,10 @@ def test_bad_shapes_raise():
 
 def test_round_trips_into_captured_recipe():
     # the captured spec must drive a valid layout recipe end-to-end
-    from codeman import layout
+    from vsterm import layout
     editor_layout, groups = capture.serialized_grid_to_layout(GRID)
-    variant = {"layout": "captured", "editorLayout": editor_layout, "groups": groups}
-    cmds = layout.commands_for(variant)
+    spec = {"layout": "captured", "editorLayout": editor_layout, "groups": groups}
+    cmds = layout.commands_for(spec)
     assert cmds[:4] == layout.RESET
     setlayouts = [c for c in cmds if isinstance(c, dict) and c.get("command") == "vscode.setEditorLayout"]
     assert len(setlayouts) == 1 and setlayouts[0]["args"]["orientation"] == 0
@@ -67,4 +67,4 @@ def test_round_trips_into_captured_recipe():
     renames = [c for c in cmds if isinstance(c, dict)
                and c.get("command") == "workbench.action.terminal.renameWithArg"]
     assert [r["args"]["name"] for r in renames] == ["bash", "claude", "logs", "automation"]
-    assert layout.label(variant) == "captured(4)"
+    assert layout.label(spec) == "captured(4)"

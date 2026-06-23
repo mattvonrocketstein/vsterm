@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from codeman.console import console, get_logger
+from vsterm.console import console, get_logger
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -14,8 +14,8 @@ def test_console_print_runs():
 
 
 def test_get_logger_is_idempotent():
-    a = get_logger("codeman.test")
-    b = get_logger("codeman.test")
+    a = get_logger("vsterm.test")
+    b = get_logger("vsterm.test")
     assert a is b
     assert isinstance(a, logging.Logger)
     assert a.handlers  # exactly one handler set up, reused on re-call
@@ -23,10 +23,10 @@ def test_get_logger_is_idempotent():
 
 
 def test_cli_prints_styled_line():
-    # the `python -m codeman.console <style> <msg>` shim used by bin/launch for colored output
+    # the `python -m vsterm.console <style> <msg>` shim used by bin/launch for colored output
     r = subprocess.run(
-        [sys.executable, "-m", "codeman.console", "good", "launch: starting 'cmk' [spiral(5)]"],
+        [sys.executable, "-m", "vsterm.console", "good", "launch: starting 'cmk' [captured(4)]"],
         cwd=ROOT, capture_output=True, text=True, check=True,
     )
     # message printed verbatim (brackets not parsed as markup); piped => no ANSI
-    assert "launch: starting 'cmk' [spiral(5)]" in r.stdout
+    assert "launch: starting 'cmk' [captured(4)]" in r.stdout

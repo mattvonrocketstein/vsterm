@@ -1,101 +1,129 @@
-# codeman
+# ABOUT
 
-A VS Code **sandbox manager / launcher / bootstrapper**. Define reusable *variants*
-(named VS Code setups) once, and launch each in its **own isolated sandbox** — a separate
-`--user-data-dir` at `~/.vscode-terminal-<variant>` (= a separate VS Code instance), so
-variants run, and stop, independently.
+vsterm:
+:  VS Code, but as a dedicated terminal multiplexer.
 
-It started life as a single isolated "terminal app" (a VS Code window that boots straight
-into a grid of terminals). That config now lives here, and codeman launches it as many
-independent, disposable sandboxes.
+# WHAT
 
-## Concepts
+This is **not** a traditional plugin or extension for vscode, and you don't need to be a vscode user.  This repo is really a bunch of automation tooling and idioms for *managing* vsterm's.  Some more terminology:
 
-- **codeman** (this repo) — single-source config + a generator + lifecycle scripts. Lives
-  *outside* any sandbox.
-- **variant** — a named setup, defined as data in `variants/variants.json`, compiled into a
-  generated `.code-workspace` that boots a terminal layout on open.
-- **sandbox** — `~/.vscode-terminal-<variant>`, the variant's own `--user-data-dir`
-  (separate instance). **Disposable** — rebuilt from codeman on each launch.
+**`vsterm`**:
+:  This repo, and the management tool.  It manages 1 or more stripped-down and isolated vscode *sandboxes* with a CRUD-and-snapshot type of vocabulary in a transactional way.  
+
+Why do vsterms need management?  Well, VS Code is stubborn, especially when it comes to all these edge-cases that touch on matters of statefulness, presuming it is always singleton, config corruption and problems with mobility and reproducibility.  In summary even with `--user-data-dir ...` attempts at isolation, things get weird once you're off the happy path.  Plus:
+
+* It takes some real convicing to turn it from an editor into a terminal.
+* It takes even more convicing to freeze that setup and make it reproducible.
+
+And besides all that, you might want isolation from any existing vscode-as-editor stuff that's going on.  So back to terminology.  An *instance* of vsterm really has two pieces called a *sandbox* and a *spec*.
+
+**sandbox**:
+:  The `--user-data-dir` ultimately, living at `~/.vsterm.<name>`.  A running instance of a spec.  Might be *disposable* and rebuilt from the spec on each launch.
+
+**spec**:
+:  A named setup, defined as data in `specs/specs.json`, compiled into a generated `.code-workspace` that boots a terminal layout on open.
+
+These two objects have different verbs, a small algebra in two families:
+
+*Spec Operators* edit the *definition*. 
+
+* `create` ⇄ `remove` (alias `rm`), 
+* `copy`,
+* `thaw`.
+
+* `move` (alias `rename`)
+
+*Sandbox Operators* manage the *runtime*:
+`stop`, `clean`, `destroy`.
+
+*Bridge Operators* use specs and sandboxes: 
+* `launch` spec -> sandbox
+* `snap` sandbox -> spec
+* `freeze`
+
+- **queries**: `list`, `stat`, `info`, `logs`.
+
+(That split is why `remove` deletes a spec while `destroy` only drops its sandbox — and why
+`snap`/`freeze` are *bridge* ops: they read a sandbox and write a spec, the inverse of `launch`.)
 
 ## Layout
 
 | Path | Purpose |
 |------|---------|
-| `Makefile` | front door (`make`, `make <variant>`, `make stop/<variant>`, …) |
-| `variants/variants.json` | per-variant data: `layout`, `panes`/`termsPerQuad`, `cwd` |
-| `bin/build-variants` | generator: `variants.json` → `workspaces/*.code-workspace` |
+| `Makefile` | front door (`make`, `make <name>`, `make stop/<name>`, …) |
+| `specs/specs.json` | per-spec data: `layout`, `termsPerQuad`, `cwd` |
+| `bin/build-specs` | generator: `specs.json` → `workspaces/*.code-workspace` |
 | `workspaces/*.code-workspace` | **GENERATED**; each carries its `folderOpen` boot + `cwd` |
 | `User/{settings,keybindings,tasks}.json`, `snippets/` | shared default-profile config (symlinked into each sandbox) |
 | `extensions.txt` / `extensions-disabled.txt` | shared extension set / builtins disabled per launch |
-| `bin/{launch,stop,reset-state,seed-state,clean,build-variants,install-/freeze-extensions,version-info}` | lifecycle |
+| `bin/{launch,stop,reset-state,seed-state,clean,build-specs,install-/freeze-extensions,version-info}` | lifecycle |
 | `extensions/`, `.cli-udd/` | git-ignored: shared extensions install + throwaway CLI user-data-dir |
 
 ## Usage
 
 ```bash
 make                  # list targets
-make list             # list known variants
-make stat             # status of ALL variants (state/layout/sandbox/running)
-make stat/<name>      # detailed status of one variant
-make build            # regenerate workspaces/ from variants.json
-make hka              # bootstrap + launch the hka variant   (== make launch/hka)
-make launch/<name>    # launch any variant
-make stop/<name>      # stop just that variant's instance (clean)
+make list             # list known specs
+make stat             # status of ALL specs (state/layout/sandbox/running)
+make stat/<name>      # detailed status of one spec
+make build            # regenerate workspaces/ from specs.json
+make hka              # bootstrap + launch the hka spec   (== make launch/hka)
+make launch/<name>    # launch any spec
+make stop/<name>      # stop just that spec's instance (clean)
 make stop             # stop ALL managed instances
 make clean/<name>     # prune that sandbox's regenerable caches
 make destroy/<name>   # remove only the SANDBOX (definition kept; rebuilt next launch)
-make remove/<name>    # delete the variant DEFINITION (entry+workspace+sandbox); alias rm/<name>
+make remove/<name>    # delete the spec DEFINITION (entry+workspace+sandbox); alias rm/<name>
 make info/<name>      # diagnostics for a sandbox
 make extensions       # install extensions.txt into the shared extensions dir
 ```
 
-### How a launch works (`bin/launch <v>`)
-1. `sandbox = ~/.vscode-terminal-<v>`; **symlink** shared config from `codeman/User/` into it.
-2. ensure the variant's terminal `cwd` exists.
+### How a launch works (`bin/launch <name>`)
+1. `sandbox = ~/.vsterm.<name>`; **symlink** shared config from `vsterm/User/` into it.
+2. ensure the spec's terminal `cwd` exists.
 3. `reset-state` (surgical layout wipe) + `seed-state` (hide Accounts).
-4. `exec code --user-data-dir=<sandbox> --extensions-dir=codeman/extensions <--disable-extension …> workspaces/<v>.code-workspace`.
+4. `exec code --user-data-dir=<sandbox> --extensions-dir=vsterm/extensions <--disable-extension …> workspaces/<name>.code-workspace`.
 
 If that sandbox's instance is **already running**, launch short-circuits at step 0: it logs
 `already running (pid …)` and brings the existing window to the foreground (`xdotool`),
 without re-bootstrapping. VS Code is single-instance per `--user-data-dir`, so you can't open
-a second copy of the same variant — use a separate variant (or a future `@N` suffix) for that.
+a second copy of the same spec — use a separate spec (or a future `@N` suffix) for that.
 
-## Variants & layouts
+## Specs & layouts
 
-`variants.json` is **JSON5** — `//` and `/* */` comments and trailing commas are allowed.
+`specs.json` is **JSON5** — `//` and `/* */` comments and trailing commas are allowed.
 Entries: `name`, `out`, `cwd`, and a `layout`:
 - **`grid`** (default): 2×2 editor grid, `termsPerQuad` terminals per quadrant.
-- **`spiral`**: golden-ratio spiral of `panes` terminals (via `vscode.setEditorLayout`).
 - **`captured`**: an exact layout (`editorLayout` = a `setEditorLayout` spec + `groups` =
-  per-group terminal tab names) **captured from a live instance** — see *Frozen variants* below.
+  per-group terminal tab names) **captured from a live instance** — see *Frozen specs* below.
   You don't hand-write this; `make freeze/<src>` generates it.
 
-Add a variant: add an entry (or `make create/<name>`), `make build`, then `make launch/<name>`.
+Add a spec: add an entry (or `make create/<name>`), `make build`, then `make launch/<name>`.
 
-**Per-variant identity:** each variant gets a **name label** in the window title
+**Per-spec identity:** each spec gets a **name label** in the window title
 (`<name> • …`) and a **colored title bar** (`titleBar.*`), so windows are easy to tell
-apart. All variants default to a teal title bar (`#0e4a4a`); override per-variant with a
+apart. All specs default to a teal title bar (`#0e4a4a`); override per-spec with a
 `color` (hex, e.g. `"color": "#475569"`) and optionally `colorForeground`. Requires
 `window.titleBarStyle: custom` (set in shared settings); the color customization merges
 with the shared terminal colors rather than replacing them. (The title keeps `${rootName}`
 at the end so the launch focus-matcher still works.)
 
-**`persist: true`** opts a variant out of the boot+wipe model while still giving it a starting
+**`persist: true`** opts a spec out of the boot+wipe model while still giving it a starting
 layout: on **first launch** the boot **seeds** the layout from its recipe (so give a persist
-variant a `layout`/`panes`/`termsPerQuad` too); after that, `bin/launch` serves a **boot-stripped**
+spec a `layout`/`termsPerQuad` too); after that, `bin/launch` serves a **boot-stripped**
 workspace and **skips `reset-state`**, with **session revival on**, so VS Code **restores your
-hand-edited layout** instead of rebuilding. Re-seed with `make reseed/<v>` (or `make destroy/<v>`).
+hand-edited layout** instead of rebuilding. Re-seed with `make reseed/<name>` (or `make destroy/<name>`).
 Trade-off: persist layouts live in per-machine binary state (not reproducible across clones) —
 use it to drag panes around and have them stick; use the default for identical-every-launch.
 
 ### frozen vs thawed (`copy` / `freeze` / `thaw`)
 
-Two states describe how a variant treats its layout:
+Two states describe how a spec treats its layout:
 - **thawed** = `persist: true` — the layout is mutable and **sticks** across launches.
 - **frozen** = non-persist — the layout **reverts** to its recipe on every launch.
 
-Variant operations (make targets that split on `/` and call `bin/variant-op`); each
+These operators — spec ops (`copy`, `move`, `thaw`) and the sandbox→spec **bridge** ops
+(`snap`, `freeze`) — are make targets that split on `/` and call `bin/spec-op`; each
 regenerates workspaces afterward:
 
 ```bash
@@ -107,25 +135,25 @@ make thaw/<src>[/<dest>]      # frozen -> thawed: turn on persist (keeps layout 
 ```
 
 `snap`/`freeze`/`thaw` take an **optional** second argument: omit it to convert **in place**, or
-give a `<dest>` to leave the source untouched and write a new variant. Rules:
+give a `<dest>` to leave the source untouched and write a new spec. Rules:
 - `copy`: errors if `<src>` is missing (→ `make create/<src>`) or `<dest>` exists (→ `make remove/<dest>`).
   **`copy` does not capture** — it duplicates the *stored* `editorLayout`. To clone a window's
   *current* arrangement use `snap`.
 - `move`: same create/remove errors; renames the entry **in place**, relocates the sandbox
-  `~/.vscode-terminal-<src>` → `…-<dest>`, and drops the stale `<src>` workspace. The source must
+  `~/.vsterm.<src>` → `…-<dest>`, and drops the stale `<src>` workspace. The source must
   be stopped (its sandbox is moved). A persist layout is keyed to the workspace path, which
   changes on rename, so the moved sandbox is marked to **re-seed** on next launch.
 - `snap`: **soft-stops** a running `<src>` (flushing its current on-screen layout to disk) and
   captures it into a `layout:"captured"` recipe — works on **any** state (frozen or thawed),
   in place (refresh the snapshot) or to a new `<dest>`. `FORCE=1` captures the on-disk state
-  without stopping. This is how you re-snapshot a frozen variant after rearranging it.
+  without stopping. This is how you re-snapshot a frozen spec after rearranging it.
 - `freeze`: the thawed→frozen **transition** — errors if `<src>` is already frozen (use `snap`
   to re-capture a frozen one).
 - `thaw`: errors if `<src>` is **already thawed**.
 
-The full lifecycle: **`create`** adds a variant definition and **`remove`** (alias `rm`) deletes
+The full lifecycle: **`create`** adds a spec definition and **`remove`** (alias `rm`) deletes
 it (entry + generated workspace + sandbox) — they're inverses. **`destroy`** is different: it
-removes only the *sandbox* (the disposable instance) and **keeps** the definition, so the variant
+removes only the *sandbox* (the disposable instance) and **keeps** the definition, so the spec
 rebuilds on next launch. To free a name (so `copy`/`move` can reuse it), use `remove`, not `destroy`.
 
 **`freeze` and `snap`** both read `<src>`'s editor layout (the `serializedGrid` in its sandbox
@@ -133,7 +161,7 @@ rebuilds on next launch. To free a name (so `copy`/`move` can reuse it), use `re
 `groups` names), and copy `cwd`/`automation`/`color`. `freeze` additionally drops `persist`
 (thawed→frozen) and refuses an already-frozen source; `snap` works on any source and is the
 re-capture verb. Captured tab names are restored on boot via `renameWithArg`, so name-based
-`automation` keeps working. A captured variant is just a normal non-persist variant — it rides
+`automation` keeps working. A captured spec is just a normal non-persist spec — it rides
 the ordinary boot+wipe and **never replays opaque binary state at runtime**.
 
 ```bash
@@ -151,7 +179,7 @@ than writing a broken recipe. In-place `freeze`/`thaw` rewrites that one entry a
 
 ### Name-based automation
 
-A variant can run commands in **named** terminals via an `automation` map:
+A spec can run commands in **named** terminals via an `automation` map:
 
 ```jsonc
 { "name": "cmk", "persist": true, "layout": "grid", "termsPerQuad": 2,
@@ -159,70 +187,119 @@ A variant can run commands in **named** terminals via an `automation` map:
   "automation": { "server": ["make serve"], "logs": ["tail -f out.log"] } }
 ```
 
-This is injected into the workspace settings as `codeman.automation` and read by the
-**`codeman-automation`** extension (`extension/`, plain JS, symlinked into the shared
+This is injected into the workspace settings as `vsterm.automation` and read by the
+**`vsterm-automation`** extension (`extension/`, plain JS, symlinked into the shared
 extensions dir by `bin/launch`). The automation is **event-driven**: it `sendText`s each
 entry's commands into the terminal whose **name** matches the key **whenever that tab
 appears** — at startup, after a persisted terminal revives, or later if you open/rename one.
 It runs **once per tab** and **re-arms when the tab closes** (close it and open a new tab of
 the same name → it runs again). It also adds:
-- `codeman.focusTerminal` — focus a terminal by name; pass a name via a keybinding
-  (`{ "key": "...", "command": "codeman.focusTerminal", "args": "server" }`) or run it with no
+- `vsterm.focusTerminal` — focus a terminal by name; pass a name via a keybinding
+  (`{ "key": "...", "command": "vsterm.focusTerminal", "args": "server" }`) or run it with no
   arg for an interactive pick.
-- `codeman.runAutomation` — re-run the map automation (+ `automationFocus`) on demand.
-- `codeman.runProcessCompose` — re-run the process-compose convention in the current
-  `automation` tab on demand.
+- `vsterm.runAutomation` — re-run the map automation (+ `automationFocus`) on demand.
+- `vsterm.runConventions` — re-run the global tab conventions (e.g. `automation`, `robot`)
+  for the current tabs on demand.
 
 Because it matches by name (not index), it survives pane reorders — it only breaks if you
-rename a tab. Best paired with a `persist` variant (your renames + layout are stable).
+rename a tab. Best paired with a `persist` spec (your renames + layout are stable).
 
 All of this is built on one small reusable idiom in the extension,
 `watchTerminalAppearance(predicate, action)` — *run an action once per matching terminal,
 re-armed on close* (the latch is keyed on the terminal object, so a reopened tab is a fresh
-match). The map, the focus target, and the process-compose convention are each just one call
+match). The map, the focus target, and the global conventions are each just one call
 to it.
 
 **Drift detection:** if, after a revive window (~10s), a configured map tab name never matched
 a live terminal (or `automationFocus` isn't found), the extension pops a **warning
 notification** listing the offenders (with a *Re-run* action) — so a renamed/removed tab is
-caught loudly instead of silently doing nothing. You can also use `codeman.automationFocus` to
+caught loudly instead of silently doing nothing. You can also use `vsterm.automationFocus` to
 refocus a terminal by name once it appears.
 
-## Footprint — what's shared vs per-variant
+### Event hooks (`vsterm.events`)
 
-**Shared (safe):** the text config (symlinked from `codeman/User`) and the extensions
-(`--extensions-dir codeman/extensions`). **Not shared** (VS Code treats a user-data-dir as
-single-instance, and we run variants concurrently): `globalStorage`, `workspaceStorage`,
+For lifecycle events beyond tab-appearance, the extension reads a `vsterm.events` map (set in
+`User/settings.json` or per-spec) and wires each event to a list of actions:
+
+```jsonc
+"vsterm.events": {
+  "onWindowFocus":   ["command:vsterm.runConventions"],
+  "onTerminalClose": ["echo a terminal closed"],
+  "onStartup":       ["command:vsterm.focusTerminal LHS"]
+}
+```
+
+Events: `onStartup`, `onWindowFocus`, `onWindowBlur`, `onTerminalOpen`, `onTerminalClose`,
+`onTerminalFocus`. Each action is a string — `command:<id> [arg]` runs a VS Code command (one
+optional string arg); anything else (optionally `send:`-prefixed) is sent into the **active**
+terminal. This fills the gap left by VS Code (whose only declarative trigger is `folderOpen`) and
+the marketplace (whose automation extensions only hook *save*). Note: per-pane mouse-hover focus
+has no API, but **window** focus does — `onWindowFocus`/`onWindowBlur` are the hookable focus events.
+
+## Custom terminal CSS
+
+`User/vsterm.css` styles terminals (focused pane gets a `#00ffaa` left border; unfocused panes
+dim to 0.5) and gives each editor group its own tab-bar accent (column-major NW/SW/NE/SE:
+teal/amber/violet/coral) so each quadrant of the 2×2 grid is identifiable at a glance — there's
+no per-group color API, so this is done by grid position in CSS.
+
+VS Code can't load custom CSS itself, and extensions have no access to the workbench DOM, so the
+only place CSS can be injected is the app's `workbench.html`. Rather than patch the **global**
+install (which needs root, reverts on every VS Code update, requires a per-window "Enable Custom
+CSS" command, and leaks into non-vsterm windows), vsterm keeps its **own** copy of the VS Code
+app and inlines the CSS into *that*:
+
+- `make code` (→ `bin/managed-code setup`) downloads a private VS Code into `vendor/code/`
+  (OS/arch auto-detected — Linux primary, macOS best-effort), then inlines `User/vsterm.css`
+  into its `workbench.html` and drops that one file's `product.json` checksum (so the copy
+  isn't flagged "corrupt"). **One copy, shared by all specs.**
+- `bin/launch` runs `vendor/code/bin/code` automatically when present (else falls back to the
+  system `code`), and **re-applies the CSS patch on every launch** (cheap, idempotent, atomic).
+  A brand-new spec needs **no** post-launch step — it inherits the patched app.
+- After editing the CSS, just **relaunch the spec** and reload the window — no `make code`, no
+  re-download. `make code` (and `make init`) only handle the heavy one-time download.
+
+The system install (`/usr/share/code`, `/Applications/Visual Studio Code.app`) is never read,
+written, or assumed; nothing leaks into non-vsterm windows. The vendored copy is git-ignored and
+pinned to a version vsterm controls, so a system VS Code update can't silently un-patch you.
+
+## Footprint — what's shared vs per-spec
+
+**Shared (safe):** the text config (copied from `vsterm/User` on every launch, so vsterm stays
+the single source of truth), the extensions (`--extensions-dir vsterm/extensions`), and the
+vsterm-managed VS Code app itself (`vendor/code`, one copy for all specs). **Not shared** (VS Code treats a user-data-dir as
+single-instance, and we run specs concurrently): `globalStorage`, `workspaceStorage`,
 all Chromium/V8 caches, webview state, logs. A sandbox's *precious* state is KB-scale; the
 hundreds of MB are disposable caches → `make clean` / `make destroy`. Sandboxes are cheap
 to recreate. (Shell history is already OS-shared via `~/.bash_history`.)
 
 ## Per-project process management
 
-codeman adopts **[process-compose](https://github.com/F1bonacc1/process-compose)** as its
+vsterm adopts **[process-compose](https://github.com/F1bonacc1/process-compose)** as its
 per-project process manager — a single Go binary that runs a project's process set in the
 **foreground** (no daemon), driven by a file-based **`process-compose.yaml`**, with
 `depends_on` ordering, health checks, and a TUI. `make init` installs it if missing
 (`bin/install-process-compose`, fetched on demand to `~/.local/bin`; never vendored — set
 `PC_BINDIR`/`PC_VERSION` to override). Run `make process-compose` to install it standalone.
 
-Because a variant's `cwd` is its per-project "home", process-compose finds that project's
+Because a spec's `cwd` is its per-project "home", process-compose finds that project's
 `process-compose.yaml` automatically. There are two ways to boot a project's stack:
 
 **1. The `automation`-tab convention (zero config).** **Whenever** a terminal tab
 **named `automation`** appears (case-insensitive — `Automation`, `AUTOMATION` all match) — at
-startup or any time later — the `codeman-automation` extension checks the project `cwd` for a
-`process-compose.y(a)ml` and, if present, starts the stack in that tab with
-`process-compose --no-server up`. It pops an **information notification at every stage** (tab
-found → config found → starting → complete), and a **warning** if no config file is there. It
-runs **once per `automation` tab** and **re-arms when that tab closes** (close it — which kills
-the foreground `up` — and open a new `automation` tab → it runs again); the tab does **not**
-have to exist at startup. No `automation` map entry needed — detection is purely by tab name.
-Re-run it manually with **codeman: Re-run process-compose in automation tab**
-(`codeman.runProcessCompose`).
+startup or any time later — the `vsterm-automation` extension starts the stack in that tab with
+`process-compose --no-server up`. This is one entry in the global **`vsterm.conventions`** map
+(tab name → commands, matched case-insensitively), shipped as a **default** in the extension's
+`package.json` — so it's config, not hardcoded, and applies to every spec. The other default is
+**`robot` → `claude`** (a tab named `robot` launches Claude Code). Each convention runs **once
+per matching tab** and **re-arms when that tab closes** (close the `automation` tab — which kills
+the foreground `up` — and open a new one → it runs again); the tab does **not** have to exist at
+startup. No `automation` map entry needed — detection is purely by tab name. Override or extend
+the map in any workspace's settings, and re-run it manually with **vsterm: Re-run tab
+conventions** (`vsterm.runConventions`).
 
 > **Port isolation:** process-compose's control server defaults to TCP **8080**
-> (`--port`/`PC_PORT_NUM`), so several variants running stacks at once would collide. The
+> (`--port`/`PC_PORT_NUM`), so several specs running stacks at once would collide. The
 > convention sidesteps that with **`--no-server`** — no control server, so nothing binds a
 > port. Trade-off: there's no remote control surface (`process-compose attach`/`process list`/
 > `down` from another terminal); the in-tab TUI is the control surface, and closing the tab
@@ -230,7 +307,7 @@ Re-run it manually with **codeman: Re-run process-compose in automation tab**
 > `--port`/`PC_PORT_NUM`.
 
 **2. Explicit command in a named tab** via the `automation` map (the tab's `cwd` is the
-variant `cwd`):
+spec `cwd`):
 
 ```jsonc
 { "name": "myproj", "persist": true, "cwd": "/home/matt/code/myproj",
@@ -239,43 +316,43 @@ variant `cwd`):
 
 ## Requirements
 - `code` on `PATH`.
-- `python3` — for `build-variants`, `reset-state`, `seed-state`.
+- `python3` — for `build-specs`, `reset-state`, `seed-state`.
 - `process-compose` — installed by `make init`/`make process-compose` (needs `curl`).
-- No `xdotool` needed: per-variant stop kills the whole separate instance cleanly (no
+- No `xdotool` needed: per-spec stop kills the whole separate instance cleanly (no
   "window terminated" dialog).
 
 ## Development
 
-codeman is a small Python project. You shouldn't need to know the Python surface —
+vsterm is a small Python project. You shouldn't need to know the Python surface —
 everything important has a `make` entrypoint:
 
 ```bash
-make init     # create .venv and install codeman (editable) + dev tools (pytest, tox)
+make init     # create .venv and install vsterm (editable) + dev tools (pytest, tox)
 make test     # run the smoke-test suite (pins behavior)
 make tox      # run the suite in an isolated build
-make logs/<v> # inspect a sandbox's VS Code logs (codeman-logs)
+make logs/<name> # inspect a sandbox's VS Code logs (vsterm-logs)
 ```
 
 Structure:
-- `codeman/layout.py` — pure boot-recipe logic (grid + spiral); the single source of
-  truth that both `bin/build-variants` and the tests use.
-- `codeman/capture.py` — converts a live sandbox's saved editor layout (`serializedGrid`) into a
+- `vsterm/layout.py` — pure boot-recipe logic (grid + captured); the single source of
+  truth that both `bin/build-specs` and the tests use.
+- `vsterm/capture.py` — converts a live sandbox's saved editor layout (`serializedGrid`) into a
   `captured` recipe; used by `freeze`.
-- `codeman/ops.py` + `bin/variant-op` — the `copy`/`freeze`/`thaw` variant transforms
-  (`codeman/scaffold.py` does the JSON5-preserving append + in-place replace).
-- `codeman/config.py` — loads `variants.json` as **JSON5** (comments + trailing commas).
+- `vsterm/ops.py` + `bin/spec-op` — the `copy`/`freeze`/`thaw` spec transforms
+  (`vsterm/scaffold.py` does the JSON5-preserving append + in-place replace).
+- `vsterm/config.py` — loads `specs.json` as **JSON5** (comments + trailing commas).
   Uses the `json5` lib when present; falls back to a stdlib normalizer so config still loads
   on a bare `python3` (which `make`/`bin/launch` use).
-- `codeman/console.py` — shared **rich** console + colored logging (`console`, `get_logger`),
-  with a plain fallback. `make list` renders a colored variant table; shell scripts emit
-  colored status lines via `python -m codeman.console <style> <msg>` (e.g. `bin/launch`).
-- `codeman/logs.py` — the `codeman-logs` tool (a `[project.scripts]` entrypoint).
-- `tests/` — pytest smoke tests: `test_layout` (recipe), `test_cli` (build-variants),
+- `vsterm/console.py` — shared **rich** console + colored logging (`console`, `get_logger`),
+  with a plain fallback. `make list` renders a colored spec table; shell scripts emit
+  colored status lines via `python -m vsterm.console <style> <msg>` (e.g. `bin/launch`).
+- `vsterm/logs.py` — the `vsterm-logs` tool (a `[project.scripts]` entrypoint).
+- `tests/` — pytest smoke tests: `test_layout` (recipe), `test_cli` (build-specs),
   `test_state` (surgical reset + seed), `test_config` (JSON5), `test_console`. Run via `make test`.
 - `pyproject.toml` / `tox.ini` — packaging + test config. **Runtime deps:** `rich` (colored
   output) and `json5` (non-strict config). The only SQL is `sqlite3` (Python stdlib).
 
-Pattern for new tooling: put reusable logic in the `codeman` package, expose it as a
+Pattern for new tooling: put reusable logic in the `vsterm` package, expose it as a
 `[project.scripts]` entrypoint and a `make` target, and add a smoke test to lock it in.
 
 ## Quirks / hard-won notes
@@ -291,14 +368,11 @@ Pattern for new tooling: put reusable logic in the `codeman` package, expose it 
   reloads (which don't run `reset-state`) and reintroduces duplicate-grid — leave it off.
 - **`Ctrl+<num>` reading order.** 2×2 groups are numbered column-major; `keybindings.json`
   remaps `ctrl+2`/`ctrl+3` so 1/2/3/4 = NW/NE/SW/SE.
-- **Spiral fill is imperfect.** `setEditorLayout` builds a correct 5-group spiral, but
-  `focusNth`+create over empty custom-layout groups can over-tab (extra terminals). Grid
-  layouts are solid; spiral is usable-but-rough.
 - **"Your Code installation appears to be corrupt"** = VS Code's integrity check firing
   because the **global** app files are checksum-modified (typically a Custom-CSS/tabscolor
   extension patched `/usr/share/code`). It shows in every fresh profile. `seed-state`
   suppresses it per-sandbox via `integrityService.dontShowPrompt` (keyed to the installed
   commit, so a real update re-checks). The *real* fix is global (un-patch / reinstall code)
-  and out of codeman's scope.
+  and out of vsterm's scope.
 - **Generated `.code-workspace` files are committed** (so a fresh clone runs without
-  generating first), but regenerate after editing `variants.json` or `bin/build-variants`.
+  generating first), but regenerate after editing `specs.json` or `bin/build-specs`.

@@ -1,10 +1,20 @@
-# codeman is a clean repo (NOT a VS Code user-data-dir). The per-variant sandboxes
-# live OUTSIDE the repo at ~/.vscode-terminal-<variant>, so nothing to ignore there.
+# vsterm is a clean repo (NOT a VS Code user-data-dir). The per-spec sandboxes
+# live OUTSIDE the repo at ~/.vsterm.<spec>, so nothing to ignore there.
 # Only ignore the regenerable/binary bits kept inside the repo.
 # NOTE: .gitignore has no inline comments — keep patterns on their own lines.
 
 # shared extensions install (rebuild with `make extensions`)
 /extensions/
+
+# vsterm-managed VS Code (private patched copy / DOWNLOAD; rebuild with `make code`)
+/vendor/
+
+# per-spec source: defaults.json (tracked) ships base/notebook/rolling; specs.json is the
+# user's working copy (personal/"site" specs), seeded from defaults on first use
+/specs/specs.json
+
+# generated per-spec workspaces (regenerated from specs by `make build` / on launch)
+/workspaces/
 
 # throwaway user-data-dir for extension CLI ops
 /.cli-udd/
@@ -23,4 +33,6 @@ __pycache__/
 /.pytest_cache/
 /build/
 /dist/
-scratch
+
+# screenshots / scratch output (bin/screenshot writes here)
+/scratch/

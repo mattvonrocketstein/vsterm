@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Summarize variant status (behind `make stat` / `make stat/<v>`).
+"""Summarize spec status (behind `make stat` / `make stat/<name>`).
 
-  variant-stat <name>   # detailed status for one variant
-  variant-stat --all    # one-line-per-variant table
+  spec-stat <name>   # detailed status for one spec
+  spec-stat --all    # one-line-per-spec table
 """
 import argparse
 import os
@@ -10,15 +10,15 @@ import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
-from codeman import status  # noqa: E402
-from codeman.config import load as load_config  # noqa: E402
+from vsterm import status  # noqa: E402
+from vsterm.config import load as load_config, specs_src  # noqa: E402
 
-SRC = os.path.join(HERE, "variants", "variants.json")
+SRC = specs_src(HERE)
 
 
 def _console():
     try:
-        from codeman.console import console
+        from vsterm.console import console
 
         return console
     except Exception:  # pragma: no cover
@@ -40,7 +40,7 @@ def render_one(s, c):
         c.print(f"  {k:12}{v}", style=style, markup=False, highlight=False)
 
     persist = "persist — edits stick" if s["state"] == "thawed" else "non-persist — reverts each launch"
-    c.print(f"variant: {s['name']}", style="name", markup=False, highlight=False)
+    c.print(f"spec: {s['name']}", style="name", markup=False, highlight=False)
     line("state:", f"{s['state']} ({persist})", "good" if s["state"] == "thawed" else "info")
     line("layout:", s["layout"])
     line("cwd:", s["cwd"] + ("" if s["cwd_exists"] else "   (missing!)"),
@@ -62,8 +62,8 @@ def render_all(rows, c):
         for s in rows:
             c.print(f"{s['name']:14} {s['state']:7} {s['layout']:20} {_running_str(s)}")
         return
-    t = Table(title="codeman variants — status", header_style="bold magenta")
-    for col in ("variant", "state", "layout", "sandbox", "running"):
+    t = Table(title="vsterm specs — status", header_style="bold magenta")
+    for col in ("spec", "state", "layout", "sandbox", "running"):
         t.add_column(col)
     for s in rows:
         run = ("pid %s" % s["running"]) if s["running"] else ("stopped" if s["sandbox_present"] else "—")
@@ -78,20 +78,20 @@ def render_all(rows, c):
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="variant-stat")
+    ap = argparse.ArgumentParser(prog="spec-stat")
     ap.add_argument("name", nargs="?")
     ap.add_argument("--all", action="store_true")
     a = ap.parse_args()
 
     c = _console()
-    variants = load_config(SRC)["variants"]
+    specs = load_config(SRC)["specs"]
 
     if a.all or not a.name:
-        render_all([status.collect(v, HERE) for v in variants], c)
+        render_all([status.collect(v, HERE) for v in specs], c)
         return
-    v = next((x for x in variants if x.get("name") == a.name), None)
+    v = next((x for x in specs if x.get("name") == a.name), None)
     if v is None:
-        c.print(f"stat: unknown variant '{a.name}' — create it first (make create/{a.name})",
+        c.print(f"stat: unknown spec '{a.name}' — create it first (make create/{a.name})",
                 style="bad", markup=False, highlight=False)
         sys.exit(1)
     render_one(status.collect(v, HERE), c)
