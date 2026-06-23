@@ -243,60 +243,66 @@ function registerCssWatcher(context) {
   });
 }
 
-// --- tab-name persistence (race-proof, exit-path-independent) ----------------
-// VS Code persists editor-area terminal tab names (custom renames) in its OWN editor-grid
-// memento, written on a DEBOUNCE. A fast window-close can out-race that debounce, so a spec
-// relaunched right after renaming comes back with only the last (already-flushed) name. We
-// own the persistence instead: snapshot {ptyPid -> tabName} ourselves and re-apply on launch.
+// --- tab-name persistence (by POSITION, survives a full-instance restart) -----
+// VS Code persists editor-terminal tab names in its OWN editor-grid memento, written on a
+// DEBOUNCE — a custom rename made shortly before exit can out-race that write and be lost on
+// the next launch. We own the persistence instead: snapshot the tab names ourselves and
+// re-apply them on launch.
 //
-// Why pid as the key: with enablePersistentSessions the pty processes outlive the window
-// (that's the point), so on the next launch each revived terminal RECONNECTS to the same pid
-// — a stable identity to map a saved name back onto the right tab, independent of tab order.
+// Why key by POSITION (editor-group index, then tab index) and NOT by pty pid: a vsterm spec is
+// a SINGLE-window instance, so stop/X/restart exits the whole instance and kills the pty host —
+// the shells do NOT survive, and on the next launch they are brand-new processes with new pids.
+// pids therefore never match across a restart. The LAYOUT, however, is restored in the same
+// group/tab order, so (group, tab) position is the identity that does survive.
 //
-// Why deactivate() does the write: it's the native shutdown hook VS Code calls on every
-// GRACEFUL teardown — the X button, Reload Window, app quit, and `make stop`'s SIGTERM — so a
-// single synchronous write there covers "any clean exit incl. X" with no debounce to lose to.
-// (SIGKILL/crash don't call it; by design we don't trap those — no lingering to dodge a kill.)
+// Why deactivate() does the write: it's the native shutdown hook VS Code calls on every GRACEFUL
+// teardown — the X button, Reload Window, app quit, and `make stop`/`restart`'s SIGTERM — so one
+// synchronous write there covers "any clean exit" with no debounce to lose to. (SIGKILL/crash
+// don't call it; by design we don't trap those — no lingering process to dodge a kill.)
+const ORDINAL_CMDS = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth"];
 let _ctx = null;
-const _termPid = new WeakMap(); // Terminal -> pid (resolved once; stable across a rename)
-let _pidNames = {}; // pid -> tab name, kept current by the tick (the snapshot we persist)
+let _posNames = []; // [[g0t0, g0t1, ...], [g1t0, ...], ...] — tab labels by position (persisted)
 let _restored = false; // true once startup restore has run — gates writes (see saveNames)
-let _pidTick = null;
+let _nameTick = null;
 
 function _namesFile() {
   return path.join(_ctx.globalStorageUri.fsPath, "tab-names.json");
 }
 
-// Maintain the {pid -> name} map LIVE, on a tick, while the terminals still exist. We can't
-// build it at shutdown: VS Code disposes the terminals before the extension host's deactivate()
-// runs, so `vscode.window.terminals` is already empty there. So we keep the map current here and
-// deactivate() just writes whatever the last tick captured (≤1s stale). In-memory only — no disk
-// write — so the tick can't clobber the on-disk sidecar mid-restore.
-async function refreshNames() {
-  const next = {};
-  for (const t of vscode.window.terminals) {
-    let pid = _termPid.get(t);
-    if (pid == null) {
-      try {
-        pid = await t.processId;
-      } catch {
-        pid = null; // not connected yet — caught on a later tick
-      }
-      if (pid != null) _termPid.set(t, pid);
+// Terminal tab labels by position: editor groups in viewColumn order, each its terminal tabs in
+// tab order. Reads tab.label directly — synchronous and reflects renames — so no Terminal objects
+// or async processId needed (and it works for a tab whose pid we never resolved).
+function snapshotPositions() {
+  const groups = [];
+  const ordered = vscode.window.tabGroups.all
+    .slice()
+    .sort((a, b) => (a.viewColumn || 0) - (b.viewColumn || 0));
+  for (const g of ordered) {
+    const names = [];
+    for (const tab of g.tabs) {
+      if (tab.input instanceof vscode.TabInputTerminal) names.push(tab.label);
     }
-    if (pid != null) next[pid] = t.name; // t.name is synchronous & reflects the latest rename
+    if (names.length) groups.push(names);
   }
-  _pidNames = next; // rebuild (prunes pids of closed terminals)
+  return groups;
 }
 
-// Write the maintained {pid: name} map to the sidecar. Gated on _restored: until the startup
-// restore pass has run, a fast close must NOT overwrite the previous session's good names with
-// this session's not-yet-restored (possibly dropped) ones — so we leave the on-disk copy intact.
+// Keep the positional snapshot current on a tick (while the tabs exist) — we can't build it at
+// shutdown, when the tabs are already gone. Keep the last NON-EMPTY snapshot so a transient empty
+// read (mid-teardown) doesn't blow away the names. In-memory only — never the disk write here.
+function refreshNames() {
+  const snap = snapshotPositions();
+  if (snap.length) _posNames = snap;
+}
+
+// Write the positional snapshot to the sidecar. Gated on _restored: until the startup restore
+// pass has run, a fast close must NOT overwrite the previous session's good names with this
+// session's not-yet-restored ones — so we leave the on-disk copy intact.
 function saveNames() {
   if (!_ctx || !_restored) return;
   try {
     fs.mkdirSync(_ctx.globalStorageUri.fsPath, { recursive: true });
-    fs.writeFileSync(_namesFile(), JSON.stringify(_pidNames));
+    fs.writeFileSync(_namesFile(), JSON.stringify(_posNames));
   } catch (e) {
     console.error("vsterm saveNames:", e);
   }
@@ -304,79 +310,67 @@ function saveNames() {
 
 function loadNames() {
   try {
-    return JSON.parse(fs.readFileSync(_namesFile(), "utf8")) || {};
+    const v = JSON.parse(fs.readFileSync(_namesFile(), "utf8"));
+    return Array.isArray(v) ? v : [];
   } catch {
-    return {}; // none yet (first launch / never renamed)
+    return []; // none yet (first launch / never renamed)
   }
 }
 
-// renameWithArg renames the ACTIVE terminal, so focus the target first and SERIALIZE the
-// renames (one focus+rename at a time) so they don't race over which terminal is active.
 const _delay = (ms) => new Promise((r) => setTimeout(r, ms));
-let _renameChain = Promise.resolve();
-function reapplyName(term, name) {
-  _renameChain = _renameChain
-    .then(async () => {
-      term.show();
-      await _delay(120); // let the focus land so renameWithArg targets THIS terminal
-      await vscode.commands.executeCommand("workbench.action.terminal.renameWithArg", { name });
-      await _delay(80);
-    })
-    .catch((e) => console.error("vsterm reapplyName:", e));
-}
 
-// Re-apply any custom name VS Code's restore dropped. Idempotent: only renames a terminal
-// whose LIVE name differs from what we saved for its pid, so tabs VS Code restored correctly
-// are left untouched. Safe to call repeatedly (e.g. a second pass for slow revivals).
+// Re-apply saved tab names positionally. For each group whose live labels drifted from the saved
+// ones, focus it, then walk its editor tabs (first -> next) renaming the ACTIVE terminal — which
+// is how renameWithArg targets a specific tab without a Terminal handle. Idempotent: groups that
+// already match are skipped (no focus thrash on a clean restore).
 async function restoreNames() {
   const saved = loadNames();
-  if (!Object.keys(saved).length) {
+  if (!saved.length) {
     _restored = true; // nothing to restore — open the gate so this session starts persisting
     return;
   }
+  const current = snapshotPositions();
   const prevActive = vscode.window.activeTerminal;
-  let queued = false;
-  for (const t of vscode.window.terminals) {
-    let pid;
-    try {
-      pid = await t.processId;
-    } catch {
-      continue;
-    }
-    if (pid == null) continue;
-    _termPid.set(t, pid);
-    const want = saved[pid];
-    if (want && want !== t.name) {
-      reapplyName(t, want);
-      queued = true;
+  for (let g = 0; g < saved.length && g < ORDINAL_CMDS.length; g++) {
+    const names = saved[g] || [];
+    const cur = current[g] || [];
+    if (names.every((n, i) => n === cur[i])) continue; // group already correct
+    await vscode.commands.executeCommand(`workbench.action.focus${ORDINAL_CMDS[g]}EditorGroup`);
+    await vscode.commands.executeCommand("workbench.action.firstEditorInGroup");
+    for (let i = 0; i < names.length; i++) {
+      if (i > 0) await vscode.commands.executeCommand("workbench.action.nextEditorInGroup");
+      await _delay(60); // let the active editor settle before reading/renaming
+      if (names[i] !== cur[i] && vscode.window.activeTerminal) {
+        try {
+          await vscode.commands.executeCommand(
+            "workbench.action.terminal.renameWithArg", { name: names[i] }
+          );
+        } catch (e) {
+          console.error("vsterm restoreNames:", e);
+        }
+      }
     }
   }
-  // the renames stole focus tab-by-tab; hand it back to whoever had it
-  if (queued && prevActive)
-    _renameChain = _renameChain.then(() => {
-      try {
-        prevActive.show();
-      } catch {
-        /* gone */
-      }
-    });
-  // open the gate only AFTER any queued renames finish, so a close mid-restore can't persist a
-  // half-restored snapshot over the good on-disk one.
-  _renameChain = _renameChain.then(() => {
-    _restored = true;
-  });
+  if (prevActive) {
+    try {
+      prevActive.show(); // the walk stole focus — hand it back
+    } catch {
+      /* gone */
+    }
+  }
+  _restored = true; // gate opens only after the (awaited) restore completes
 }
 
 function activate(context) {
   const D = context.subscriptions;
   _ctx = context;
 
-  // tab-name persistence: keep the {pid: name} snapshot current (for the deactivate() write)
-  // and, once the persist-session terminals have revived, re-apply any names VS Code dropped.
-  _pidTick = setInterval(refreshNames, RENAME_RESCAN_MS);
+  // tab-name persistence: keep the positional snapshot current (for the deactivate() write) and,
+  // once the layout has been restored, re-apply any names VS Code dropped (debounce race).
+  _nameTick = setInterval(refreshNames, RENAME_RESCAN_MS);
   const r1 = setTimeout(restoreNames, 2500);
   const r2 = setTimeout(restoreNames, 5000); // second pass catches slow revivals (idempotent)
-  D.push({ dispose: () => { clearInterval(_pidTick); clearTimeout(r1); clearTimeout(r2); } });
+  D.push({ dispose: () => { clearInterval(_nameTick); clearTimeout(r1); clearTimeout(r2); } });
 
   // generic external-signal channel (vscode://vsterm.vsterm-automation/<signal>)
   registerUriHandler(context);

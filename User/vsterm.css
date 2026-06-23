@@ -56,10 +56,15 @@
    var() fallback is the vendored Nord Frost (--nord7..10), so an UNTHEMED spec keeps this default.
    color-mix(... N%, transparent) derives the translucent tint from whichever color wins. */
 
-/* base: a thin colored under-line on every tab bar (fallback when a layout
-   isn't the canonical 2x2, e.g. a single group or an unsplit window) */
+/* base: tint EVERY editor group's tab bar with the theme accent, so a group always picks up the
+   spec's theme even when the layout is NOT the canonical 2x2 — a modified/thawed grid, an extra
+   split, or a single group. The per-quadrant rules below have far higher specificity and override
+   this with distinct hues when the 2x2 IS present; the active-group rule overrides it for focus.
+   Without this, a non-2x2 group matches none of the quadrant selectors and falls back to VS Code's
+   opaque editorGroupHeader.tabsBackground (dark/black) — which is why only the active group showed
+   any color. !important for the same reason the rules below need it (VS Code's own !important). */
 .monaco-workbench .editor-group-container > .title {
-    /* border-bottom: 2px solid orange; */
+    background-color: color-mix(in srgb, var(--vscode-charts-blue, var(--nord8)) 12%, transparent) !important;
 }
 
 /* IMPORTANT: the editor grid is a grid-view built on nested monaco split-views, and there

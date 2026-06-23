@@ -159,6 +159,20 @@ def test_theme_injects_quadrant_driver_colors_into_color_customizations():
     assert "titleBar.activeBackground" in cc     # title-bar color still present alongside
 
 
+def test_nord_is_a_full_theme_amber_is_accent_only():
+    from vsterm import themes
+    nord = themes.theme_customizations("nord")
+    # full workbench surfaces, mapped to the right Nord groups
+    assert nord["editor.background"] == themes.NORD[0]      # Polar Night
+    assert nord["editor.foreground"] == themes.NORD[4]      # Snow Storm
+    assert nord["terminal.ansiRed"] == themes.NORD[11]      # Aurora
+    assert nord["terminal.ansiGreen"] == themes.NORD[14]    # Aurora
+    assert nord["charts.blue"] == themes.NORD[8]            # Frost quadrant driver still present
+    assert len(nord) > 50
+    # amber/matrix stay accent-only (just the four quadrant drivers)
+    assert set(themes.theme_customizations("amber")) == set(themes.QUADRANT_KEYS)
+
+
 def test_no_theme_adds_no_chart_colors():
     cc = layout.workspace_obj({"cwd": "/tmp/x", "termsPerQuad": 1, "name": "n"})["settings"][
         "workbench.colorCustomizations"]
