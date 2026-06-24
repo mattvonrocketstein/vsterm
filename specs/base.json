@@ -3,6 +3,6 @@
 {
   "name": "base",
   "out": "workspaces/base.code-workspace",
-  "termsPerQuad": 1,
+  "terminals_per_quad": 1,
   "cwd": "$HOME/code"
 }

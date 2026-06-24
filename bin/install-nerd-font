@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Install a Nerd Font (~/.local/share/fonts/vsterm-nerd) so terminals render prompt glyphs. Thin
+# wrapper over vsterm.bootstrap (logic + docs in vsterm/bootstrap.py:nerd_font).
+# Env: NERD_FONT (default JetBrainsMono), NERD_FONT_VERSION, FORCE=1.
+set -euo pipefail
+VSTERM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PY="${VSTERM_PYTHON:-$VSTERM/.venv/bin/python}"; [ -x "$PY" ] || PY=python3
+exec env PYTHONPATH="$VSTERM" "$PY" -m vsterm.cli bootstrap font

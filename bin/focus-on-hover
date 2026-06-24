@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# focus-on-hover <window-title-suffix>
+#
+# Focus-follows-mouse ("sloppy focus") for ONE window: while a window whose title ends with the
+# given suffix exists, give it keyboard focus whenever the mouse pointer is over it. Started
+# DETACHED by bin/launch for specs with `focus_on_hover: true` (VS Code has no per-window
+# focus-follows-mouse, so we do it externally on X11).
+#
+# Needs `xdotool` (pointer location + focus). Uses `xwininfo` for ABSOLUTE geometry when present
+# (correct under reparenting WMs), else falls back to xdotool's parent-relative geometry. Degrades
+# GRACEFULLY: prints a notice and exits 0 if xdotool is missing. Self-terminates once the window
+# is gone (so it's cleaned up when the spec closes; the deactivate reaper also covers it).
+set -u
+
+title="${1:?usage: focus-on-hover <window-title-suffix>}"
+export DISPLAY="${DISPLAY:-:0}"
+POLL="${VSTERM_HOVER_POLL:-0.25}"
+
+command -v xdotool >/dev/null 2>&1 || { echo "focus-on-hover: xdotool not found — skipping (install xdotool)" >&2; exit 0; }
+have_xwininfo=0; command -v xwininfo >/dev/null 2>&1 && have_xwininfo=1
+
+# window id whose title ends with the literal suffix (e.g. "qa (Workspace)")
+find_win() {
+  local w
+  for w in $(xdotool search --name "Workspace" 2>/dev/null); do
+    case "$(xdotool getwindowname "$w" 2>/dev/null)" in
+      *"$title") printf '%s\n' "$w"; return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# echo "X Y W H" (absolute screen coords) for window $1
+geometry() {
+  local id="$1"
+  if [ "$have_xwininfo" = 1 ]; then
+    xwininfo -id "$id" 2>/dev/null | awk '
+      /Absolute upper-left X/ {x=$NF}
+      /Absolute upper-left Y/ {y=$NF}
+      /^  Width:/  {w=$NF}
+      /^  Height:/ {h=$NF}
+      END { if (x!="" && w!="") print x, y, w, h }'
+  else
+    local g X Y WIDTH HEIGHT
+    g="$(xdotool getwindowgeometry --shell "$id" 2>/dev/null)" || return 1
+    eval "$g"
+    [ -n "${X:-}" ] && printf '%s %s %s %s\n' "$X" "$Y" "$WIDTH" "$HEIGHT"
+  fi
+}
+
+# Wait for the window to appear, then LOCK onto that specific id. We deliberately do NOT re-find
+# by title afterward: a relaunch creates a NEW window with the SAME title, so re-adopting it would
+# leave one helper running per relaunch. We exit once OUR window is gone (getwindowname fails).
+win=""
+for _ in $(seq 1 30); do win="$(find_win)" && break; sleep 0.4; done
+[ -n "$win" ] || exit 0
+
+while xdotool getwindowname "$win" >/dev/null 2>&1; do
+  read -r gx gy gw gh < <(geometry "$win"); [ -n "${gx:-}" ] || { sleep "$POLL"; continue; }
+  read -r mx my < <(xdotool getmouselocation --shell 2>/dev/null \
+                      | awk -F= '/^X=/{x=$2}/^Y=/{y=$2}END{print x, y}')
+  [ -n "${mx:-}" ] || { sleep "$POLL"; continue; }
+  if [ "$mx" -ge "$gx" ] && [ "$mx" -lt "$((gx + gw))" ] && \
+     [ "$my" -ge "$gy" ] && [ "$my" -lt "$((gy + gh))" ]; then
+    # only when not already active, to avoid spamming the WM. windowactivate uses EWMH
+    # _NET_ACTIVE_WINDOW (focus + raise) — more reliable than windowfocus under focus-stealing
+    # prevention; the trade-off is it also raises the window.
+    if [ "$(xdotool getactivewindow 2>/dev/null || echo 0)" != "$win" ]; then
+      xdotool windowactivate "$win" 2>/dev/null || true
+    fi
+  fi
+  sleep "$POLL"
+done

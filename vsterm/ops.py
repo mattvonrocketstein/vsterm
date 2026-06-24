@@ -41,7 +41,8 @@ def frozen_entry(src, name, editor_layout, groups):
     """Thawed -> frozen: bake the captured layout, drop persist + recipe-kind fields."""
     v = _rebased(src, name)
     v.pop("persist", None)
-    v.pop("termsPerQuad", None)
+    v.pop("terminals_per_quad", None)
+    v.pop("termsPerQuad", None)  # legacy alias
     v["layout"] = "captured"
     v["editorLayout"] = editor_layout
     v["groups"] = groups

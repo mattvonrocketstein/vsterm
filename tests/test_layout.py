@@ -9,24 +9,24 @@ def _count(cmds, name):
 
 
 def test_grid_base_has_4_terminals():
-    c = layout.commands_for({"termsPerQuad": 1})
+    c = layout.commands_for({"terminals_per_quad": 1})
     assert c[:4] == layout.RESET
     assert "workbench.action.editorLayoutTwoByTwoGrid" in c
     assert _count(c, "workbench.action.createTerminalEditor") == 4
 
 
 def test_grid_hka_has_8_terminals():
-    c = layout.commands_for({"termsPerQuad": 2})
+    c = layout.commands_for({"terminals_per_quad": 2})
     assert _count(c, "workbench.action.createTerminalEditor") == 8
 
 
 def test_labels():
-    assert layout.label({"termsPerQuad": 2}) == "2x2 2/quad"
+    assert layout.label({"terminals_per_quad": 2}) == "2x2 2/quad"
     assert layout.label({"layout": "captured", "groups": [[], [], []]}) == "captured(3)"
 
 
 def test_workspace_obj_carries_cwd_and_folderOpen_boot():
-    obj = layout.workspace_obj({"termsPerQuad": 1, "cwd": "/tmp/x"})
+    obj = layout.workspace_obj({"terminals_per_quad": 1, "cwd": "/tmp/x"})
     assert obj["settings"]["terminal.integrated.cwd"] == "/tmp/x"
     assert obj["tasks"]["tasks"][0]["runOptions"]["runOn"] == "folderOpen"
     assert obj["tasks"]["inputs"][0]["command"] == "runCommands"
@@ -34,7 +34,7 @@ def test_workspace_obj_carries_cwd_and_folderOpen_boot():
 
 
 def test_venv_activates_in_all_terminals_via_env():
-    obj = layout.workspace_obj({"termsPerQuad": 1, "cwd": "/tmp/x", "venv": "/opt/ve"})
+    obj = layout.workspace_obj({"terminals_per_quad": 1, "cwd": "/tmp/x", "venv": "/opt/ve"})
     s = obj["settings"]
     for key in ("terminal.integrated.env.linux", "terminal.integrated.env.osx"):
         env = s[key]
@@ -44,18 +44,18 @@ def test_venv_activates_in_all_terminals_via_env():
 
 
 def test_venv_relative_resolves_against_cwd():
-    obj = layout.workspace_obj({"termsPerQuad": 1, "cwd": "/home/u/proj", "venv": ".venv"})
+    obj = layout.workspace_obj({"terminals_per_quad": 1, "cwd": "/home/u/proj", "venv": ".venv"})
     assert obj["settings"]["terminal.integrated.env.linux"]["VIRTUAL_ENV"] == "/home/u/proj/.venv"
 
 
 def test_no_venv_sets_no_terminal_env():
-    obj = layout.workspace_obj({"termsPerQuad": 1, "cwd": "/tmp/x"})
+    obj = layout.workspace_obj({"terminals_per_quad": 1, "cwd": "/tmp/x"})
     assert not any(k.startswith("terminal.integrated.env") for k in obj["settings"])
 
 
 def test_prompt_starship_sets_profile_and_env():
     obj = layout.workspace_obj(
-        {"name": "qa", "termsPerQuad": 1, "cwd": "/tmp/x",
+        {"name": "qa", "terminals_per_quad": 1, "cwd": "/tmp/x",
          "prompt": {"backend": "starship", "config": {"add_newline": False}}},
         here="/repo")
     s = obj["settings"]
@@ -70,7 +70,7 @@ def test_prompt_starship_sets_profile_and_env():
 
 def test_prompt_ohmyposh_backend_and_ext():
     obj = layout.workspace_obj(
-        {"name": "ops", "termsPerQuad": 1, "cwd": "/tmp/x",
+        {"name": "ops", "terminals_per_quad": 1, "cwd": "/tmp/x",
          "prompt": {"backend": "oh-my-posh", "config": {"version": 2}}},
         here="/repo")
     env = obj["settings"]["terminal.integrated.env.linux"]
@@ -80,7 +80,7 @@ def test_prompt_ohmyposh_backend_and_ext():
 
 def test_prompt_without_config_omits_config_var():
     obj = layout.workspace_obj(
-        {"name": "qa", "termsPerQuad": 1, "cwd": "/tmp/x", "prompt": {"backend": "starship"}},
+        {"name": "qa", "terminals_per_quad": 1, "cwd": "/tmp/x", "prompt": {"backend": "starship"}},
         here="/repo")
     assert "VSTERM_PROMPT_CONFIG" not in obj["settings"]["terminal.integrated.env.linux"]
 
@@ -91,14 +91,14 @@ def test_prompt_without_here_raises():
 
 
 def test_no_prompt_sets_no_profile():
-    s = layout.workspace_obj({"name": "n", "termsPerQuad": 1, "cwd": "/tmp/x"})["settings"]
+    s = layout.workspace_obj({"name": "n", "terminals_per_quad": 1, "cwd": "/tmp/x"})["settings"]
     assert not any(k.startswith("terminal.integrated.profiles") for k in s)
     assert not any(k.startswith("terminal.integrated.defaultProfile") for k in s)
 
 
 def test_venv_and_prompt_coexist_in_one_env():
     obj = layout.workspace_obj(
-        {"name": "qa", "termsPerQuad": 1, "cwd": "/home/u/p", "venv": ".venv",
+        {"name": "qa", "terminals_per_quad": 1, "cwd": "/home/u/p", "venv": ".venv",
          "prompt": {"backend": "starship", "config": {"add_newline": False}}},
         here="/repo")
     env = obj["settings"]["terminal.integrated.env.linux"]
@@ -110,6 +110,16 @@ def test_venv_and_prompt_coexist_in_one_env():
 def test_unknown_layout_raises():
     with pytest.raises(ValueError):
         layout.commands_for({"layout": "nope", "name": "x"})
+
+
+def test_automation_bar_reopens_view_as_final_boot_step():
+    c = layout.commands_for({"terminals_per_quad": 1, "automation_bar": True})
+    assert c[-1] == "vsterm.automationBar.focus"  # after RESET's closeSidebar + layout build
+
+
+def test_no_automation_bar_no_focus_command():
+    c = layout.commands_for({"terminals_per_quad": 1})
+    assert "vsterm.automationBar.focus" not in c
 
 
 def test_captured_layout_groups_without_names_still_get_a_terminal():
@@ -165,41 +175,65 @@ def test_captured_group_limit_raises():
 
 def test_persist_spec_keeps_boot_for_seeding_and_revives():
     # persist keeps the boot (it SEEDS the first launch) + enables session revival
-    obj = layout.workspace_obj({"cwd": "/tmp/x", "persist": True, "termsPerQuad": 1})
+    obj = layout.workspace_obj({"cwd": "/tmp/x", "persist": True, "terminals_per_quad": 1})
     assert "tasks" in obj
     assert obj["settings"]["terminal.integrated.enablePersistentSessions"] is True
     assert obj["settings"]["terminal.integrated.cwd"] == "/tmp/x"
 
 
 def test_nonpersist_spec_has_folderOpen_boot_and_no_persistence():
-    obj = layout.workspace_obj({"cwd": "/tmp/x", "termsPerQuad": 1})
+    obj = layout.workspace_obj({"cwd": "/tmp/x", "terminals_per_quad": 1})
     assert obj["tasks"]["tasks"][0]["runOptions"]["runOn"] == "folderOpen"
     assert "terminal.integrated.enablePersistentSessions" not in obj["settings"]
 
 
 def test_automation_injected_into_workspace_settings():
     obj = layout.workspace_obj(
-        {"cwd": "/tmp/x", "termsPerQuad": 1, "automation": {"server": ["npm run dev"]}}
+        {"cwd": "/tmp/x", "terminals_per_quad": 1, "automation": {"server": ["npm run dev"]}}
     )
     assert obj["settings"]["vsterm.automation"] == {"server": ["npm run dev"]}
 
 
 def test_no_automation_key_when_absent():
-    obj = layout.workspace_obj({"cwd": "/tmp/x", "termsPerQuad": 1})
+    obj = layout.workspace_obj({"cwd": "/tmp/x", "terminals_per_quad": 1})
     assert "vsterm.automation" not in obj["settings"]
     assert "vsterm.automationFocus" not in obj["settings"]
 
 
 def test_automation_focus_injected():
     obj = layout.workspace_obj(
-        {"cwd": "/tmp/x", "termsPerQuad": 1,
+        {"cwd": "/tmp/x", "terminals_per_quad": 1,
          "automation": {"a": ["x"]}, "automationFocus": "a"}
     )
     assert obj["settings"]["vsterm.automationFocus"] == "a"
 
 
+def test_automation_bar_injected_into_workspace_settings():
+    obj = layout.workspace_obj(
+        {"cwd": "/tmp/x", "terminals_per_quad": 1, "automation": {"a": ["x"]}, "automation_bar": True}
+    )
+    assert obj["settings"]["vsterm.automationBar"] is True
+
+
+def test_no_automation_bar_key_when_absent():
+    obj = layout.workspace_obj({"cwd": "/tmp/x", "terminals_per_quad": 1})
+    assert "vsterm.automationBar" not in obj["settings"]
+
+
+def test_browser_url_injected():
+    obj = layout.workspace_obj(
+        {"cwd": "/tmp/x", "terminals_per_quad": 1, "browser": "https://example.com"}
+    )
+    assert obj["settings"]["vsterm.browser"] == "https://example.com"
+
+
+def test_no_browser_key_when_absent():
+    obj = layout.workspace_obj({"cwd": "/tmp/x", "terminals_per_quad": 1})
+    assert "vsterm.browser" not in obj["settings"]
+
+
 def test_title_and_titlebar_color_injected():
-    obj = layout.workspace_obj({"cwd": "/tmp/x", "termsPerQuad": 1, "name": "demo"})
+    obj = layout.workspace_obj({"cwd": "/tmp/x", "terminals_per_quad": 1, "name": "demo"})
     assert obj["settings"]["window.title"].startswith("demo")
     assert obj["settings"]["window.title"].rstrip().endswith("${rootName}")  # focus matcher relies on this
     cc = obj["settings"]["workbench.colorCustomizations"]
@@ -207,7 +241,7 @@ def test_title_and_titlebar_color_injected():
 
 
 def test_theme_injects_quadrant_driver_colors_into_color_customizations():
-    obj = layout.workspace_obj({"cwd": "/tmp/x", "termsPerQuad": 1, "name": "n", "theme": "nord"})
+    obj = layout.workspace_obj({"cwd": "/tmp/x", "terminals_per_quad": 1, "name": "n", "theme": "nord"})
     cc = obj["settings"]["workbench.colorCustomizations"]
     assert cc["charts.blue"] == "#88c0d0"        # the NW quadrant driver (Frost cyan)
     assert "titleBar.activeBackground" in cc     # title-bar color still present alongside
@@ -223,12 +257,25 @@ def test_nord_is_a_full_theme_amber_is_accent_only():
     assert nord["terminal.ansiGreen"] == themes.NORD[14]    # Aurora
     assert nord["charts.blue"] == themes.NORD[8]            # Frost quadrant driver still present
     assert len(nord) > 50
-    # amber/matrix stay accent-only (just the four quadrant drivers)
+    # amber stays accent-only (just the four quadrant drivers)
     assert set(themes.theme_customizations("amber")) == set(themes.QUADRANT_KEYS)
 
 
+def test_matrix_is_a_full_theme_from_canonical_palette():
+    from vsterm import themes
+    m = themes.theme_customizations("matrix")
+    assert m["editor.background"] == themes.MATRIX["bg"] == "#0D0208"   # canonical Vampire Black
+    assert m["editor.foreground"] == themes.MATRIX["fg"]               # nvim soft-green fg
+    assert m["editorCursor.foreground"] == "#00FF41"                   # canonical Erin
+    assert m["terminal.ansiGreen"] == themes.MATRIX["pure"]            # green-dominant ANSI
+    assert m["charts.blue"] == "#00FF41"                               # quadrant driver still present
+    assert len(m) > 50                                                  # full theme, not accent-only
+    # the `green` alias resolves to matrix
+    assert themes.theme_customizations("green") == m
+
+
 def test_no_theme_adds_no_chart_colors():
-    cc = layout.workspace_obj({"cwd": "/tmp/x", "termsPerQuad": 1, "name": "n"})["settings"][
+    cc = layout.workspace_obj({"cwd": "/tmp/x", "terminals_per_quad": 1, "name": "n"})["settings"][
         "workbench.colorCustomizations"]
     assert not any(k.startswith("charts.") for k in cc)  # unthemed -> CSS falls back to Nord
 
@@ -254,5 +301,5 @@ def test_auto_color_is_deterministic_per_name():
 
 
 def test_persist_label_wraps_layout():
-    assert layout.label({"persist": True, "termsPerQuad": 1}) == "persist [2x2 1/quad]"
+    assert layout.label({"persist": True, "terminals_per_quad": 1}) == "persist [2x2 1/quad]"
     assert layout.label({"persist": True, "layout": "captured", "groups": [[], []]}) == "persist [captured(2)]"

@@ -3,16 +3,21 @@
 # Only ignore the regenerable/binary bits kept inside the repo.
 # NOTE: .gitignore has no inline comments — keep patterns on their own lines.
 
-# shared extensions install (rebuild with `make extensions`)
+# The shared extensions install + its throwaway CLI user-data-dir now live OUT of the repo under
+# ~/.vsterm (rebuild with `vsterm extensions install`). These in-repo paths are obsolete leftovers
+# from before that move — ignore them so a stray dir is never committed.
 /extensions/
+/.cli-udd/
 
 # vsterm-managed VS Code (private patched copy / DOWNLOAD; rebuild with `make code`)
 /vendor/
 
-# per-spec source: one spec per file at specs/<name>.json (JSON5). defaults.json (globals)
-# and the shipped base/notebook/rolling are tracked; every other spec file is personal/"site"
-# data, ignored by default. Un-ignore one (add a `!/specs/<name>.json` line) to commit it.
+# per-spec source: one spec per file at specs/<name>.json (JSON5; may be organized into
+# subfolders — discovery recurses and keys on the `name` field). defaults.json (globals) and the
+# shipped base/notebook/rolling are tracked; every other spec file is personal/"site" data,
+# ignored by default. Un-ignore one (add a `!/specs/<name>.json` line) to commit it.
 /specs/*.json
+/specs/**/*.json
 !/specs/defaults.json
 !/specs/base.json
 !/specs/notebook.json
@@ -20,9 +25,6 @@
 
 # generated per-spec workspaces (regenerated from specs by `make build` / on launch)
 /workspaces/
-
-# throwaway user-data-dir for extension CLI ops
-/.cli-udd/
 
 # process-compose is fetched on demand by `make init` (bin/install-process-compose),
 # never vendored — ignore a stray binary if one lands here

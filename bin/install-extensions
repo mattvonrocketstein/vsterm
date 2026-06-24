@@ -1,20 +1,7 @@
 #!/usr/bin/env bash
-# Install every extension listed in extensions.txt into the ISOLATED extensions
-# dir (never the global ~/.vscode/extensions). Idempotent; safe to re-run.
+# Install extensions.txt into the shared extensions dir (~/.vsterm/extensions). Thin wrapper over
+# vsterm.extensions (logic + docs live in vsterm/extensions.py).
 set -euo pipefail
-
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LIST="$HERE/extensions.txt"
-UDD="$HERE/.cli-udd"                  # throwaway user-data-dir for the CLI
-mkdir -p "$HERE/extensions" "$UDD"    # extensions/ is the SHARED set for all specs
-
-[ -f "$LIST" ] || { echo "no extensions.txt — nothing to install"; exit 0; }
-
-while IFS= read -r line; do
-  ext="${line%%#*}"            # strip trailing comments
-  ext="$(printf '%s' "$ext" | tr -d '[:space:]')"
-  [ -z "$ext" ] && continue
-  echo ">> installing $ext"
-  code --user-data-dir="$UDD" --extensions-dir="$HERE/extensions" \
-       --install-extension "$ext" --force
-done < "$LIST"
+VSTERM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PY="${VSTERM_PYTHON:-$VSTERM/.venv/bin/python}"; [ -x "$PY" ] || PY=python3
+exec env PYTHONPATH="$VSTERM" "$PY" -m vsterm.extensions install "$@"

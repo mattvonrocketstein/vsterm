@@ -6,7 +6,7 @@ SHELL := /bin/bash
 BIN   := bin
 
 .DEFAULT_GOAL := help
-.PHONY: help init test tox build list stat stop clean extensions freeze info process-compose code prompt
+.PHONY: help init test tox build list stat stop clean extensions freeze info process-compose code prompt nerd-font release
 VENV  := .venv
 PY    := $(VENV)/bin/python
 STAMP := $(VENV)/.installed
@@ -41,7 +41,8 @@ help: ## list targets
 	@echo "  screenshot/<name> capture that spec's window -> scratch/<name>.png"
 	@echo "  specs: $(SPECS)"
 
-init: $(STAMP) process-compose $(CODE_STAMP) ## ensure venv + process-compose + managed VS Code (idempotent); drop into an activated subshell if interactive
+init: $(STAMP) ## venv, then `vsterm bootstrap` (process-compose, managed VS Code, prompt backends, Nerd Font, shared extensions under ~/.vsterm); drop into an activated subshell if interactive
+	@$(PY) -m vsterm.cli bootstrap --prompt
 	@if [ -t 0 ]; then \
 	  echo ">> venv ready — entering subshell ($(VENV)); type 'exit' to leave"; \
 	  VIRTUAL_ENV="$(CURDIR)/$(VENV)" PATH="$(CURDIR)/$(VENV)/bin:$$PATH" exec "$${SHELL:-/bin/bash}" -i; \
@@ -52,19 +53,30 @@ init: $(STAMP) process-compose $(CODE_STAMP) ## ensure venv + process-compose + 
 # Real file target: only (re)installs when pyproject.toml changes or the venv is missing.
 $(STAMP): pyproject.toml
 	@test -d $(VENV) || python3 -m venv $(VENV)
-	@$(VENV)/bin/pip -q install -U pip
-	@$(VENV)/bin/pip -q install -e ".[dev,prompt]"
+	@$(PY) -m pip -q install -U pip
+	@$(PY) -m pip -q install -e ".[dev,prompt]"
 	@touch $@
 	@echo ">> installed vsterm + dev deps into $(VENV)"
 
 process-compose: ## install process-compose (per-project process manager) if missing
-	@$(BIN)/install-process-compose
+	@$(PY) -m vsterm.cli bootstrap process-compose
 
 test: $(STAMP) ## run the smoke-test suite
 	@$(VENV)/bin/pytest
 
 tox: $(STAMP) ## run tests via tox (isolated build)
 	@$(VENV)/bin/tox
+
+release: $(STAMP) ## VERSION=X.Y.Z make release — bump vsterm/__init__.py, test, commit, tag v$(VERSION), build wheel
+	@test -n "$(VERSION)" || { echo ">> usage: VERSION=X.Y.Z make release" >&2; exit 1; }
+	@git diff --quiet && git diff --cached --quiet || { echo ">> working tree not clean — commit or stash first" >&2; exit 1; }
+	@$(PY) -m vsterm.release "$(VERSION)"
+	@$(MAKE) --no-print-directory test
+	@git add vsterm/__init__.py && git commit -q -m "release: v$(VERSION)" && git tag -a "v$(VERSION)" -m "v$(VERSION)"
+	@{ command -v uv >/dev/null && uv build --wheel -o dist; } \
+	  || $(PY) -m build --wheel 2>/dev/null \
+	  || echo ">> (skipped wheel build — install 'uv' or 'python -m build')"
+	@echo ">> released v$(VERSION) — tagged; push with: git push --follow-tags"
 
 logs/%: ## inspect a sandbox's VS Code logs: make logs/<name>
 	@python3 -m vsterm.logs $*
@@ -174,15 +186,18 @@ $(PROMPT_STAMP): $(BIN)/managed-prompt
 	@$(BIN)/managed-prompt setup
 	@touch $@
 
-extensions: ## install extensions.txt into the shared extensions dir
-	@$(BIN)/install-extensions
+nerd-font: ## install a Nerd Font (~/.local/share/fonts) so prompt glyphs render (idempotent)
+	@$(PY) -m vsterm.cli bootstrap font
 
-freeze: ## snapshot installed extensions into extensions.txt
-	@$(BIN)/freeze-extensions
+extensions: ## install extensions.txt into the shared extensions dir (~/.vsterm/extensions)
+	@$(PY) -m vsterm.cli extensions install
+
+freeze: ## snapshot installed extensions (~/.vsterm/extensions) into extensions.txt
+	@$(PY) -m vsterm.cli extensions freeze
 
 info: info/base ## diagnostics for the base sandbox
 info/%:
-	@$(BIN)/version-info $*
+	@$(PY) -m vsterm.cli version $*
 
 screenshot/%: ## capture a running spec's window -> scratch/<name>.png (xdotool + import)
 	@$(BIN)/screenshot $*

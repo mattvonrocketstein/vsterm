@@ -4,7 +4,7 @@
 #
 #   sandbox        = ~/.vsterm.<name>   (the --user-data-dir)
 #   shared config  = symlinked from vsterm/User    (single source of truth)
-#   shared exts    = vsterm/extensions             (--extensions-dir)
+#   shared exts    = ~/.vsterm/extensions          (--extensions-dir; override $VSTERM_HOME)
 #
 # Deterministic specs: boot rebuilds the layout every launch (reset-state first).
 # persist:true specs: the boot SEEDS the layout on first launch; afterwards we
@@ -18,7 +18,7 @@ V="${1:?usage: launch <name>}"; shift || true
 
 # Colored status output: route through vsterm.console (rich) via the venv python when it
 # exists; fall back to plain printf otherwise.  say <style> <message…>
-PY="$VSTERM/.venv/bin/python"
+PY="${VSTERM_PYTHON:-$VSTERM/.venv/bin/python}"; [ -x "$PY" ] || PY=python3
 say() {
   local style="$1"; shift
   if [ -x "$PY" ]; then
@@ -28,20 +28,23 @@ say() {
   fi
 }
 
-ws_rel="$("$VSTERM/bin/build-specs" --out "$V")"
+ws_rel="$("$PY" "$VSTERM/bin/build-specs" --out "$V")"
 [ -n "$ws_rel" ] || { say bad "launch: unknown spec '$V' (see specs/<name>.json)" >&2; exit 1; }
 WS_SRC="$VSTERM/$ws_rel"
 [ -f "$WS_SRC" ] || { say bad "launch: $WS_SRC missing — run 'make build'" >&2; exit 1; }
 
 SANDBOX="$HOME/.vsterm.$V"
-EXTDIR="$VSTERM/extensions"
+EXTDIR="${VSTERM_HOME:-$HOME/.vsterm}/extensions"   # shared install moved out of the repo
 
 # Use the vsterm-managed VS Code (a private, CSS-patched copy shared by all specs; see
 # bin/managed-code) when it's been set up; otherwise fall back to the system `code`. The
 # managed copy is what makes the custom terminal/editor-group CSS render with no global
 # patch and no per-window "Enable Custom CSS" step. Set it up once with `make code`.
 CODE="$("$VSTERM/bin/managed-code" path 2>/dev/null || true)"
-[ -n "$CODE" ] || CODE="code"
+if [ -z "$CODE" ]; then
+  CODE="code"   # fall back to system VS Code; nudge once toward the full managed setup (VSTERM_NO_HINT silences)
+  [ -n "${VSTERM_NO_HINT:-}" ] || say warn "launch: managed VS Code not set up — using system 'code' (no custom terminal CSS); run 'vsterm bootstrap' once for the full setup"
+fi
 
 # Already running? VS Code is single-instance per --user-data-dir, so we can't open a
 # second copy — log it and bring the existing window to the foreground instead.
@@ -123,16 +126,16 @@ for f in settings.json keybindings.json tasks.json snippets; do
 done
 
 # ensure the spec's terminal cwd exists
-cwd="$("$VSTERM/bin/build-specs" --cwd "$V")"
+cwd="$("$PY" "$VSTERM/bin/build-specs" --cwd "$V")"
 [ -n "$cwd" ] && mkdir -p "$cwd" || true
 
 # choose the workspace to open + decide whether to wipe layout state
-if [ "$("$VSTERM/bin/build-specs" --persist "$V")" = "true" ]; then
+if [ "$("$PY" "$VSTERM/bin/build-specs" --persist "$V")" = "true" ]; then
   WS="$SANDBOX/$(basename "$ws_rel")"     # constant path => stable workspace identity
   seeded="$SANDBOX/.vsterm-seeded"
   if [ -e "$seeded" ]; then
     say info "launch: persist '$V' — restoring saved layout (boot stripped, no reset)"
-    "$VSTERM/bin/build-specs" --noboot "$V" > "$WS"
+    "$PY" "$VSTERM/bin/build-specs" --noboot "$V" > "$WS"
   else
     say good "launch: persist '$V' first run — seeding layout from recipe"
     cp "$WS_SRC" "$WS"
@@ -149,22 +152,29 @@ fi
 # managed prompt: only specs that declare `prompt` pull this in. Materialize the spec's embedded
 # prompt config into the sandbox (rewritten every launch, so edits take effect), then lazily
 # ensure the chosen backend binary is installed (mirrors the managed-code fetch-on-demand model).
-pbackend="$("$VSTERM/bin/build-specs" --prompt-backend "$V" 2>/dev/null || true)"
+pbackend="$("$PY" "$VSTERM/bin/build-specs" --prompt-backend "$V" 2>/dev/null || true)"
 if [ -n "$pbackend" ]; then
-  "$VSTERM/bin/build-specs" --write-prompt "$V" >/dev/null \
+  "$PY" "$VSTERM/bin/build-specs" --write-prompt "$V" >/dev/null \
     || say warn "launch: could not materialize prompt config for '$V' (continuing)"
   "$VSTERM/bin/managed-prompt" path "$pbackend" >/dev/null 2>&1 \
     || "$VSTERM/bin/managed-prompt" setup "$pbackend" \
     || say warn "launch: prompt backend '$pbackend' unavailable — terminals fall back to the default prompt"
+  # ensure a Nerd Font so the prompt's icon glyphs render (idempotent; HOME font dir, not vendor)
+  "$VSTERM/bin/install-nerd-font" >/dev/null 2>&1 \
+    || say warn "launch: Nerd Font not installed — prompt glyphs may show as boxes (run: make nerd-font)"
 fi
 
 # disable unneeded builtins for a leaner instance (per-launch; never touches global)
 disable_args=()
 DLIST="$VSTERM/extensions-disabled.txt"
+# the `browser` feature needs the Simple Browser builtin, which is otherwise disabled — keep it
+# enabled just for specs that set a browser URL.
+browser="$("$PY" "$VSTERM/bin/build-specs" --browser "$V" 2>/dev/null || true)"
 if [ -f "$DLIST" ]; then
   while IFS= read -r line; do
     id="${line%%#*}"; id="${id//[[:space:]]/}"
     [ -z "$id" ] && continue
+    [ -n "$browser" ] && [ "$id" = "vscode.simple-browser" ] && continue
     disable_args+=( --disable-extension "$id" )
   done < "$DLIST"
 fi
@@ -175,6 +185,19 @@ fi
 if [ "$CODE" != "code" ]; then
   "$VSTERM/bin/managed-code" patch >/dev/null 2>&1 \
     || say warn "launch: managed-code patch failed (continuing with possibly-stale CSS)"
+fi
+
+# focus-follows-mouse: a per-spec opt-in (focus_on_hover) that focuses this window when the mouse
+# is over it. Done externally (VS Code has no such API) via a detached xdotool helper; started
+# BEFORE the exec so it outlives this shell. Graceful: skipped (with a notice) if xdotool is absent.
+if [ "$("$PY" "$VSTERM/bin/build-specs" --focus-on-hover "$V")" = "true" ]; then
+  if command -v xdotool >/dev/null 2>&1; then
+    root="$(basename "$ws_rel" .code-workspace)"
+    setsid "$VSTERM/bin/focus-on-hover" "$root (Workspace)" >/dev/null 2>&1 </dev/null &
+    say info "launch: focus-on-hover enabled for '$V'"
+  else
+    say warn "launch: focus_on_hover set but xdotool not found — skipping (install xdotool)"
+  fi
 fi
 
 say good "launch: starting '$V' → $SANDBOX"

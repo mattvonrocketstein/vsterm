@@ -49,7 +49,7 @@ def main():
     spec = {
         "name": args.name,
         "out": f"workspaces/{args.name}.code-workspace",
-        "termsPerQuad": args.terms,
+        "terminals_per_quad": args.terms,
         "cwd": cwd,
     }
 

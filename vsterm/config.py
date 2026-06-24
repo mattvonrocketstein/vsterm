@@ -6,6 +6,7 @@ so config still loads on a bare system `python3` (which `make`/`bin/launch` use)
 fallback covers comments and trailing commas — the common non-strict needs; richer JSON5
 (single-quoted strings, unquoted keys) requires the `json5` lib (installed via `make init`).
 """
+import glob
 import json
 import os
 import re
@@ -111,15 +112,29 @@ def load_globals(here):
 
 
 def spec_files(here):
-    """Paths of every per-spec file (all specs/*.json except the globals file), sorted."""
+    """Paths of every per-spec file — all specs/**/*.json except any defaults.json — sorted.
+
+    Discovery RECURSES into subfolders: a spec's reference name is its `name` field, not its path
+    (see load_specs), so you can organize spec files into folders without changing how they're
+    referenced (`make <name>`, snap, etc. all key on `name`)."""
     d = specs_dir(here)
     if not os.path.isdir(d):
         return []
-    return sorted(
-        os.path.join(d, fn)
-        for fn in os.listdir(d)
-        if fn.endswith(".json") and fn != "defaults.json"
-    )
+    files = glob.glob(os.path.join(d, "**", "*.json"), recursive=True)
+    return sorted(p for p in files if os.path.basename(p) != "defaults.json")
+
+
+def find_spec_file(here, name):
+    """Path of the EXISTING spec file whose `name` field == `name` (searching subfolders), or None.
+    Lets write/delete ops update the file where it actually lives instead of guessing a flat path."""
+    for p in spec_files(here):
+        try:
+            obj = load(p)
+        except Exception:
+            continue
+        if isinstance(obj, dict) and obj.get("name") == name:
+            return p
+    return None
 
 
 def load_specs(here):
@@ -140,23 +155,37 @@ def load_specs(here):
 
 
 def dump_spec(obj):
-    """Serialize one spec to its file text: a self-documenting JSON5 header + pretty JSON."""
-    return SPEC_HEADER.format(name=obj.get("name", "?")) + json.dumps(obj, indent=2) + "\n"
+    """Serialize one spec to its file text: a self-documenting JSON5 header + pretty JSON.
+
+    ensure_ascii=False so non-ASCII (e.g. a prompt config's Nerd Font glyphs / box-drawing) is
+    written as literal UTF-8 rather than \\uXXXX — astral chars otherwise become surrogate-pair
+    escapes that the JSON5 loader can reload as lone surrogates, which then fail to re-encode."""
+    return (
+        SPEC_HEADER.format(name=obj.get("name", "?"))
+        + json.dumps(obj, indent=2, ensure_ascii=False)
+        + "\n"
+    )
 
 
 def write_spec(here, name, obj):
-    """Create/replace specs/<name>.json. Returns the path written."""
+    """Create/replace the spec file for `name`, returning the path written.
+
+    Updates the EXISTING file in place even if it lives in a subfolder (so an in-place snap/freeze/
+    thaw doesn't orphan a nested file with a flat duplicate); a brand-new spec is written flat at
+    specs/<name>.json."""
     os.makedirs(specs_dir(here), exist_ok=True)
-    p = spec_path(here, name)
+    p = find_spec_file(here, name) or spec_path(here, name)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w") as f:
         f.write(dump_spec(obj))
     return p
 
 
 def delete_spec(here, name):
-    """Remove specs/<name>.json. Returns True if a file was deleted."""
+    """Remove the spec file for `name` (searching subfolders). Returns True if a file was deleted."""
+    p = find_spec_file(here, name) or spec_path(here, name)
     try:
-        os.remove(spec_path(here, name))
+        os.remove(p)
         return True
     except FileNotFoundError:
         return False

@@ -69,6 +69,22 @@ def main():
                 print((v.get("prompt") or {}).get("backend", ""))
                 return
         return
+    if "--browser" in sys.argv:  # print a spec's browser URL (or nothing); for bin/launch
+        i = sys.argv.index("--browser")
+        name = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""
+        for v in cfg["specs"]:
+            if v["name"] == name:
+                print(v.get("browser", ""))
+                return
+        return
+    if "--focus-on-hover" in sys.argv:  # "true" if the spec enables focus-follows-mouse; for bin/launch
+        i = sys.argv.index("--focus-on-hover")
+        name = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""
+        for v in cfg["specs"]:
+            if v["name"] == name:
+                print("true" if v.get("focus_on_hover") else "")
+                return
+        return
     if "--write-prompt" in sys.argv:  # materialize a spec's embedded prompt config into its sandbox
         i = sys.argv.index("--write-prompt")
         name = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""

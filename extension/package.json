@@ -8,13 +8,38 @@
   "main": "./extension.js",
   "activationEvents": ["onStartupFinished", "onUri"],
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "vstermAutomation", "title": "Automation", "icon": "media/automation.svg" }
+      ]
+    },
+    "views": {
+      "vstermAutomation": [
+        {
+          "id": "vsterm.automationBar",
+          "name": "Automation",
+          "when": "config.vsterm.automationBar",
+          "contextualTitle": "vsterm Automation"
+        }
+      ]
+    },
     "commands": [
       { "command": "vsterm.focusTerminal", "title": "vsterm: Focus Terminal by Name" },
       { "command": "vsterm.runAutomation", "title": "vsterm: Run Startup Automation" },
       { "command": "vsterm.runConventions", "title": "vsterm: Re-run tab conventions" },
       { "command": "vsterm.reloadCss", "title": "vsterm: Reload CSS (re-patch + reload window)" },
-      { "command": "vsterm.newTerminalInActiveGroup", "title": "vsterm: New Terminal in Active Editor Group" }
+      { "command": "vsterm.newTerminalInActiveGroup", "title": "vsterm: New Terminal in Active Editor Group" },
+      { "command": "vsterm.automationBar.createTab", "title": "vsterm: Create Automation Tab", "icon": "$(play)" },
+      { "command": "vsterm.automationBar.refresh", "title": "vsterm: Refresh Automation Bar", "icon": "$(refresh)" }
     ],
+    "menus": {
+      "view/title": [
+        { "command": "vsterm.automationBar.refresh", "when": "view == vsterm.automationBar", "group": "navigation" }
+      ],
+      "view/item/context": [
+        { "command": "vsterm.automationBar.createTab", "when": "view == vsterm.automationBar && viewItem == idle", "group": "inline" }
+      ]
+    },
     "configuration": {
       "title": "vsterm",
       "properties": {
@@ -45,6 +70,16 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Watch `User/vsterm.css` and auto re-patch + reload the window on save (the same action as the `vsterm.reloadCss` command / `reload-css` signal). Turn off to reload only manually via `bin/signal <spec> reload-css` or the command palette."
+        },
+        "vsterm.automationBar": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show the **Automation** activity-bar view built from `vsterm.automation`: one row per tab name; click an idle row to create that tab (its automation then runs), greyed out when the tab already exists. Set per-spec via `automation_bar: true`."
+        },
+        "vsterm.browser": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "URL to open in VS Code's built-in **Simple Browser** (a webview editor tab) on launch. Set per-spec via `browser: \"https://…\"`. (Sites that forbid framing won't render.)"
         }
       }
     }

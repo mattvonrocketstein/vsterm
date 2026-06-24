@@ -2,9 +2,14 @@
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+# Single source of truth for the version: vsterm/__init__.py `__version__`. `make release` bumps it;
+# the build reads it here, and it surfaces as vsterm.__version__ / `vsterm version` / `vsterm --version`.
+[tool.hatch.version]
+path = "vsterm/__init__.py"
+
 [project]
 name = "vsterm"
-version = "0.1.0"
+dynamic = ["version"]
 description = "VS Code sandbox manager / launcher / bootstrapper"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -25,6 +30,20 @@ vsterm-logs = "vsterm.logs:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["vsterm"]
+
+# Bundle the runtime tree (bash tools + shipped specs/config/extension) into the wheel as a SEED at
+# vsterm/_seed/. A non-editable install (uvx / pipx / pip from git) has no checkout, so on first run
+# vsterm materializes this seed into a writable ~/.vsterm/runtime (see vsterm/paths.py). A dev /
+# editable install ignores the seed and runs from the checkout. force-include preserves the layout
+# the bash scripts assume ($VSTERM/{bin,User,specs,extension,vendor,workspaces}).
+[tool.hatch.build.targets.wheel.force-include]
+"bin" = "vsterm/_seed/bin"
+"User" = "vsterm/_seed/User"
+"specs" = "vsterm/_seed/specs"
+"extension" = "vsterm/_seed/extension"
+"extensions.txt" = "vsterm/_seed/extensions.txt"
+"extensions-disabled.txt" = "vsterm/_seed/extensions-disabled.txt"
+"Makefile" = "vsterm/_seed/Makefile"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

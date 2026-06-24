@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
-# Snapshot the currently-installed extensions into extensions.txt so the set is
-# reproducible. Run this after installing/removing extensions interactively.
+# Snapshot the currently-installed extensions (~/.vsterm/extensions) back into extensions.txt so the
+# set is reproducible. Thin wrapper over vsterm.extensions (logic + docs in vsterm/extensions.py).
 set -euo pipefail
-
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-UDD="$HERE/.cli-udd"; mkdir -p "$UDD"
-code --user-data-dir="$UDD" --extensions-dir="$HERE/extensions" \
-     --list-extensions > "$HERE/extensions.txt"
-echo "wrote $HERE/extensions.txt:"
-cat "$HERE/extensions.txt"
+VSTERM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PY="${VSTERM_PYTHON:-$VSTERM/.venv/bin/python}"; [ -x "$PY" ] || PY=python3
+exec env PYTHONPATH="$VSTERM" "$PY" -m vsterm.extensions freeze "$@"

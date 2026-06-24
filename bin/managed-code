@@ -30,8 +30,9 @@ set -euo pipefail
 VSTERM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENDOR="$VSTERM/vendor/code"
 CSS="$VSTERM/User/vsterm.css"
+JS="$VSTERM/User/vsterm-hover.js"
 
-PY="$VSTERM/.venv/bin/python"
+PY="${VSTERM_PYTHON:-$VSTERM/.venv/bin/python}"
 say() {
   local style="$1"; shift
   if [ -x "$PY" ]; then
@@ -116,9 +117,10 @@ do_patch() {
   [ -f "$WB" ]  || { say bad "managed-code: no managed workbench.html — run 'managed-code setup'"; exit 1; }
   [ -f "$CSS" ] || { say bad "managed-code: missing $CSS"; exit 1; }
   local pybin="$PY"; [ -x "$pybin" ] || pybin=python3
-  "$pybin" - "$WB" "$CSS" "$PRODUCT" <<'PY'
+  "$pybin" - "$WB" "$CSS" "$PRODUCT" "$JS" <<'PY'
 import sys, re, json, os, tempfile
 wb, css_path, product = sys.argv[1], sys.argv[2], sys.argv[3]
+js_path = sys.argv[4] if len(sys.argv) > 4 else ""
 
 def write_atomic(path, data):
     # write+rename so concurrent launches re-patching the same file can't tear it (the
@@ -135,12 +137,20 @@ def write_atomic(path, data):
 
 html = open(wb, encoding="utf-8").read()
 css = open(css_path, encoding="utf-8").read()
-# strip any prior injection (exact-match -> re-patch is idempotent, no whitespace growth)
-html = re.sub(r'\n<!-- vsterm injected CSS -->\n<style id="vsterm-css">.*?</style>\n',
-              '', html, flags=re.S)
+js = open(js_path, encoding="utf-8").read() if js_path and os.path.exists(js_path) else ""
+# strip any prior injections — robust to adjacency/newlines, and GLOBAL so accumulated copies are
+# all removed (re-patch is idempotent regardless of how the previous patch was laid out).
+html = re.sub(r'\n*<!-- vsterm injected CSS -->\s*<style id="vsterm-css".*?</style>', '', html, flags=re.S)
+html = re.sub(r'\n*<!-- vsterm injected JS -->\s*<script id="vsterm-js".*?</script>', '', html, flags=re.S)
 if "</head>" not in html:
     sys.exit("managed-code patch: no </head> in workbench.html")
 inject = f'\n<!-- vsterm injected CSS -->\n<style id="vsterm-css">\n{css}\n</style>\n'
+if js.strip():
+    # pane focus-follows-mouse (see User/vsterm-hover.js). The workbench CSP is `script-src 'self'`
+    # (NO 'unsafe-inline'), so an inline <script> is blocked — we serve it as a same-origin FILE
+    # next to workbench.html and reference it relatively ('self' allows that).
+    write_atomic(os.path.join(os.path.dirname(wb), "vsterm-hover.js"), js)
+    inject += '<!-- vsterm injected JS -->\n<script id="vsterm-js" src="./vsterm-hover.js"></script>\n'
 write_atomic(wb, html.replace("</head>", inject + "</head>", 1))
 # remove ONLY the workbench.html checksum we invalidated; leave the rest intact
 try:

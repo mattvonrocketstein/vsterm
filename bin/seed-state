@@ -1,35 +1,10 @@
 #!/usr/bin/env bash
-# Seed global UI-state with no settings.json equivalent into a sandbox, so a fresh
-# sandbox matches our defaults. Usage: seed-state <sandbox-user-data-dir>
-#
-#   workbench.activity.showAccounts = false   (hide the Accounts entry; context-menu
-#   only, no setting exists — microsoft/vscode#197306)
-#   integrityService = {dontShowPrompt:true, commit:<installed>}
-#     suppresses "Your Code installation appears to be corrupt" — which fires when the
-#     GLOBAL app files are checksum-mismatched (e.g. a Custom-CSS/tabscolor extension
-#     patched /usr/share/code). Keyed to the installed commit, so a real VS Code update
-#     re-checks. This only dismisses the per-sandbox prompt; the global install is not
-#     touched (fix that separately by un-patching / reinstalling code).
-#
-# Safe before launch (sandbox not running). Idempotent. Best-effort (needs python3).
+# Seed global UI-state with no settings.json equivalent into a sandbox, so a fresh sandbox matches
+# our defaults (hide Accounts entry; suppress the per-sandbox integrity prompt, keyed to the
+# managed code's commit). Thin wrapper over vsterm.state (logic + docs live in vsterm/state.py).
+# Usage: seed-state <sandbox-user-data-dir>
 set -euo pipefail
-
-SANDBOX="${1:?usage: seed-state <sandbox-user-data-dir>}"
-DB="$SANDBOX/User/globalStorage/state.vscdb"
-mkdir -p "$SANDBOX/User/globalStorage"
-
-COMMIT="$(code --version 2>/dev/null | sed -n 2p || true)"   # line 2 of `code --version` = commit (empty if no code)
-
-python3 - "$DB" "$COMMIT" <<'PY'
-import sqlite3, sys, json
-db, commit = sys.argv[1], sys.argv[2]
-c = sqlite3.connect(db)
-c.execute("CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
-seeds = {"workbench.activity.showAccounts": "false"}
-if commit:
-    seeds["integrityService"] = json.dumps({"dontShowPrompt": True, "commit": commit})
-for k, v in seeds.items():
-    c.execute("INSERT OR REPLACE INTO ItemTable(key, value) VALUES(?, ?)", (k, v))
-c.commit(); c.close()
-print("seed-state: applied", list(seeds))
-PY
+VSTERM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PY="${VSTERM_PYTHON:-$VSTERM/.venv/bin/python}"; [ -x "$PY" ] || PY=python3
+CODE="$("$VSTERM/bin/managed-code" path 2>/dev/null || true)"   # commit -> integrityService key
+exec env PYTHONPATH="$VSTERM" CODE="${CODE:-code}" "$PY" -m vsterm.state seed "$@"

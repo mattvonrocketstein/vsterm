@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# reap-tree <main-pid>
+#
+# Spawned DETACHED by the vsterm extension's deactivate() on graceful window teardown (the X
+# button, Reload, quit, and `make stop`'s SIGTERM all run deactivate). It cleans up terminal
+# subprocesses that would otherwise ORPHAN and survive — e.g. process-compose, which detaches
+# from its controlling terminal so the pty-close SIGHUP never reaches it (see bin/stop: stop only
+# kills argv-tagged VS Code processes, not the shells' children).
+#
+# How it preserves the persisted layout: while the VS Code main is ALIVE we only ACCUMULATE its
+# descendant pids (never kill). The main flushes its editor grid during shutdown with terminals
+# still present, so the saved layout is intact. ONLY AFTER main exits do we kill the accumulated
+# set — by then the grid is flushed, and the survivors are exactly the orphans. Killing an
+# already-dead pid is a no-op, so shells that exited cleanly on SIGHUP are untouched.
+#
+# Reload guard: on a window Reload the main process does NOT exit (only the renderer/extension
+# host restart), so if main outlives the cap below we bail WITHOUT reaping (it wasn't a close).
+# Not run on SIGKILL/crash (deactivate doesn't fire) — by design.
+set -u
+
+main="${1:?usage: reap-tree <main-pid>}"
+WAIT_TICKS=100   # x0.3s = ~30s; real shutdown is <15s, so outliving this = a Reload, not a close
+
+# all descendant pids of the given pids, recursively (depth-first)
+descendants() {
+  local p kids
+  for p in "$@"; do
+    kids="$(pgrep -P "$p" 2>/dev/null || true)"
+    if [ -n "$kids" ]; then
+      echo $kids
+      descendants $kids
+    fi
+  done
+}
+
+declare -A seen
+ticks=0
+while kill -0 "$main" 2>/dev/null; do
+  for p in $(descendants "$main"); do seen[$p]=1; done
+  sleep 0.3
+  ticks=$((ticks + 1))
+  [ "$ticks" -gt "$WAIT_TICKS" ] && exit 0   # main still alive => Reload, not a close => bail
+done
+
+pids="${!seen[*]}"
+[ -z "$pids" ] && exit 0
+
+# graceful first (also signal each pid's process GROUP, to catch a manager's stack like
+# process-compose's children); `-PID` only matches if PID leads a group, so this is safe.
+for p in $pids; do kill -TERM "$p" 2>/dev/null; kill -TERM -- "-$p" 2>/dev/null; done
+sleep 2
+for p in $pids; do kill -KILL "$p" 2>/dev/null; kill -KILL -- "-$p" 2>/dev/null; done
+exit 0

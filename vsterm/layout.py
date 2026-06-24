@@ -10,12 +10,22 @@ import shlex
 # focus the Nth editor group (1-based name); enough ordinals for any sane layout
 ORDINAL = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth"]
 
+
+def terms_per_quad(spec):
+    """How many terminals per quadrant for a `grid` spec. Reads `terminals_per_quad`, falling
+    back to the legacy `termsPerQuad` so a not-yet-migrated spec still works. Default 1."""
+    return int(spec.get("terminals_per_quad", spec.get("termsPerQuad", 1)))
+
 # default title-bar color for every spec (override per-spec with `color`)
 DEFAULT_COLOR = ("#0e4a4a", "#d6f5f5")  # teal
 
 # the name a plain, un-renamed terminal carries. A captured tab with any OTHER name is
 # considered "owned" (it runs a tool / has automation), so the spec cwd is NOT forced on it.
 DEFAULT_TERM_NAME = "bash"
+
+# Zero-width space embedded in a focus_on_hover spec's window.title — the per-window signal the
+# global pane-hover JS reads (document.title) to gate itself. Keep in sync with User/vsterm-hover.js.
+FOCUS_HOVER_MARK = "\u200b"
 
 
 def spec_colors(spec):
@@ -102,16 +112,23 @@ def captured_commands(spec):
 def commands_for(spec):
     layout = spec.get("layout", "grid")
     if layout == "grid":
-        return grid_commands(int(spec.get("termsPerQuad", 1)))
-    if layout == "captured":
-        return captured_commands(spec)
-    raise ValueError(f"unknown layout '{layout}' for spec '{spec.get('name')}'")
+        cmds = grid_commands(terms_per_quad(spec))
+    elif layout == "captured":
+        cmds = captured_commands(spec)
+    else:
+        raise ValueError(f"unknown layout '{layout}' for spec '{spec.get('name')}'")
+    if spec.get("automation_bar"):
+        # RESET (start of every recipe) closed the side bar; re-open the Automation view as the
+        # FINAL boot step so it survives the rebuild (the extension also reveals it, but a fresh
+        # captured/grid boot would otherwise close it again). See extension.js Use 5.
+        cmds.append("vsterm.automationBar.focus")
+    return cmds
 
 
 def _layout_label(spec):
     if spec.get("layout") == "captured":
         return f"captured({len(spec.get('groups') or [])})"
-    return f"2x2 {spec.get('termsPerQuad', 1)}/quad"
+    return f"2x2 {terms_per_quad(spec)}/quad"
 
 
 def label(spec):
@@ -216,13 +233,25 @@ def workspace_obj(spec, use_folder=False, here=None):
         settings["vsterm.automation"] = spec["automation"]
     if spec.get("automationFocus"):
         settings["vsterm.automationFocus"] = spec["automationFocus"]
+    if spec.get("automation_bar"):
+        # show the activity-bar "Automation" TreeView built from the automation map above
+        # (one clickable row per tab name; greyed when that tab exists) — see extension.js
+        settings["vsterm.automationBar"] = True
+    if spec.get("browser"):
+        # open VS Code's built-in Simple Browser to this URL on launch (read by the extension)
+        settings["vsterm.browser"] = spec["browser"]
 
     # per-spec identity: name label in the title + colored title bar.
     # NOTE: keep ${rootName} at the END — bin/launch's focus matcher looks for
     # "<name> (Workspace)" in the window title.
+    # A focus_on_hover spec gets an INVISIBLE marker (zero-width space) right after the name — the
+    # only per-window signal the global injected hover JS (User/vsterm-hover.js) can read via
+    # document.title, so pane focus-follows-mouse stays per-spec. Placed at the start so the
+    # "(Workspace)" suffix the window matchers rely on is unchanged.
     bg, fg = spec_colors(spec)
+    mark = FOCUS_HOVER_MARK if spec.get("focus_on_hover") else ""
     settings["window.title"] = (
-        f"{spec.get('name', '?')}  •  ${{activeEditorShort}}${{separator}}${{rootName}}"
+        f"{spec.get('name', '?')}{mark}  •  ${{activeEditorShort}}${{separator}}${{rootName}}"
     )
     # `theme` (optional) supplies the base colorCustomizations — incl. the quadrant driver colors
     # the global CSS reads (see vsterm.themes); the per-spec title-bar color always wins on top.

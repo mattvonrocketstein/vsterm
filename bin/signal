@@ -20,7 +20,7 @@ set -euo pipefail
 
 VSTERM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-PY="$VSTERM/.venv/bin/python"
+PY="${VSTERM_PYTHON:-$VSTERM/.venv/bin/python}"
 say() {
   local style="$1"; shift
   if [ -x "$PY" ]; then PYTHONPATH="$VSTERM" "$PY" -m vsterm.console "$style" "$*"

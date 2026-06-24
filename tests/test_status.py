@@ -10,9 +10,9 @@ STAT = os.path.join(ROOT, "bin", "spec-stat")
 
 
 def test_collect_state_and_layout_from_config():
-    frozen = status.collect({"name": "zz_stat_x", "termsPerQuad": 1, "cwd": "/tmp"}, ROOT)
+    frozen = status.collect({"name": "zz_stat_x", "terminals_per_quad": 1, "cwd": "/tmp"}, ROOT)
     assert frozen["state"] == "frozen" and frozen["layout"] == "2x2 1/quad"
-    thawed = status.collect({"name": "zz_stat_x", "persist": True, "termsPerQuad": 2,
+    thawed = status.collect({"name": "zz_stat_x", "persist": True, "terminals_per_quad": 2,
                              "cwd": "/tmp"}, ROOT)
     assert thawed["state"] == "thawed" and thawed["layout"] == "persist [2x2 2/quad]"
 

@@ -361,6 +361,60 @@ async function restoreNames() {
   _restored = true; // gate opens only after the (awaited) restore completes
 }
 
+// --- automation bar: an activity-bar TreeView mirroring the vsterm.automation map ------------
+// One row per automation tab name. A row whose tab already EXISTS is greyed + non-clickable; an
+// ABSENT one is clickable and creates that tab — the per-name automation watcher (Use 2) then
+// runs its commands. The view's visibility is gated in package.json by `when:
+// config.vsterm.automationBar` (the per-spec setting, evaluated directly), so the activity-bar
+// container appears only for opted-in specs — no context key / activation-timing needed.
+class AutomationBarProvider {
+  constructor() {
+    this._changed = new vscode.EventEmitter();
+    this.onDidChangeTreeData = this._changed.event;
+  }
+  refresh() {
+    this._changed.fire(); // only ever fired from external events — never from getChildren()
+  }
+  getTreeItem(item) {
+    return item;
+  }
+  getChildren() {
+    return Object.keys(automationMap()).map((name) => {
+      const item = new vscode.TreeItem(name, vscode.TreeItemCollapsibleState.None);
+      if (findTerminal(name)) {
+        // tab exists -> greyed, no `command` (the only real way to make a row non-clickable)
+        item.iconPath = new vscode.ThemeIcon("pass-filled", new vscode.ThemeColor("disabledForeground"));
+        item.description = "running";
+        item.tooltip = `"${name}" is running`;
+        item.contextValue = "running";
+      } else {
+        item.iconPath = new vscode.ThemeIcon("play");
+        item.tooltip = `Create "${name}" tab and run its automation`;
+        item.contextValue = "idle";
+        item.command = { command: "vsterm.automationBar.createTab", title: "Create", arguments: [name] };
+      }
+      return item;
+    });
+  }
+}
+
+// Create (or focus) the editor terminal for an automation tab; the per-name watcher then sends
+// its commands. Mirrors vsterm.newTerminalInActiveGroup but names the terminal so it matches.
+function createAutomationTab(name) {
+  if (!name) return;
+  const existing = findTerminal(name);
+  if (existing) {
+    existing.show();
+    return;
+  }
+  const col =
+    (vscode.window.tabGroups &&
+      vscode.window.tabGroups.activeTabGroup &&
+      vscode.window.tabGroups.activeTabGroup.viewColumn) ||
+    vscode.ViewColumn.Active;
+  vscode.window.createTerminal({ name, location: { viewColumn: col } }).show();
+}
+
 function activate(context) {
   const D = context.subscriptions;
   _ctx = context;
@@ -452,6 +506,57 @@ function activate(context) {
   D.push(vscode.window.onDidCloseTerminal(() => fireEvent("onTerminalClose")));
   D.push(vscode.window.onDidChangeActiveTerminal(() => fireEvent("onTerminalFocus")));
 
+  // Use 5 — vsterm.automationBar: an activity-bar TreeView mirroring the automation map. The view's
+  // visibility is gated by `when: config.vsterm.automationBar` in package.json (reactive to the
+  // per-spec setting), so there's no context key to manage here — just the provider + refresh.
+  const automationBar = new AutomationBarProvider();
+  D.push(vscode.window.registerTreeDataProvider("vsterm.automationBar", automationBar));
+  D.push(vscode.commands.registerCommand("vsterm.automationBar.createTab", createAutomationTab));
+  D.push(vscode.commands.registerCommand("vsterm.automationBar.refresh", () => automationBar.refresh()));
+  // vsterm layouts hide the side bar, so a registered view never shows on its own. For an
+  // opted-in spec, reveal it on launch (opens the side bar to the Automation view). `<viewId>.focus`
+  // is auto-registered by VS Code for contributed views.
+  if (vscode.workspace.getConfiguration("vsterm").get("automationBar")) {
+    vscode.commands.executeCommand("vsterm.automationBar.focus").then(undefined, () => {});
+  }
+  // refresh on terminal/tab lifecycle, debounced — one tab open fires several of these events
+  let barTick = null;
+  const refreshBar = () => {
+    if (barTick) return;
+    barTick = setTimeout(() => { barTick = null; automationBar.refresh(); }, 200);
+  };
+  D.push(
+    vscode.window.onDidOpenTerminal(refreshBar),
+    vscode.window.onDidCloseTerminal(refreshBar),
+    vscode.window.onDidChangeActiveTerminal(refreshBar),
+    vscode.window.onDidChangeTerminalState(refreshBar)
+  );
+  if (vscode.window.tabGroups && vscode.window.tabGroups.onDidChangeTabs) {
+    D.push(vscode.window.tabGroups.onDidChangeTabs(refreshBar));
+  }
+  const barRescan = setInterval(refreshBar, RENAME_RESCAN_MS); // rename emits no event -> poll backstop
+  D.push({ dispose: () => { clearInterval(barRescan); if (barTick) clearTimeout(barTick); } });
+  // refresh rows when the automation map is edited live (visibility is handled by the when-clause)
+  D.push(
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("vsterm.automation")) automationBar.refresh();
+    })
+  );
+
+  // Use 6 — vsterm.browser: open VS Code's built-in Simple Browser (a webview editor tab) to a
+  // URL on launch. Delayed so it lands AFTER the boot's RESET/closeAllGroups + layout build,
+  // rather than getting closed by it (the boot is skipped for seeded persist specs, where this
+  // is the only opener). Sites that forbid framing won't render — that's the browser's limit.
+  const browserUrl = vscode.workspace.getConfiguration("vsterm").get("browser");
+  if (browserUrl) {
+    const bt = setTimeout(() => {
+      vscode.commands
+        .executeCommand("simpleBrowser.show", browserUrl)
+        .then(undefined, (e) => console.error("vsterm browser:", e));
+    }, 1500);
+    D.push({ dispose: () => clearTimeout(bt) });
+  }
+
   // Shared rename backstop: one cheap timer re-scans every watcher so a renamed tab is picked
   // up within ~1s even though VS Code fires no rename event (the events above still give
   // instant handling for open/close/focus).
@@ -515,12 +620,35 @@ function activate(context) {
   );
 }
 
+// Spawn a DETACHED reaper that, after the VS Code main process exits, kills the terminal
+// subprocess tree — process-compose & friends that detach from their pty and would otherwise
+// orphan (the pty-close SIGHUP doesn't reach them; bin/stop only kills VS Code's own processes).
+// Runs from deactivate() so it covers X/Reload/quit AND `make stop`'s SIGTERM. The reaper waits
+// for main to die before killing, so the editor grid is flushed first (layout preserved), and it
+// bails on Reload (main doesn't exit). See bin/reap-tree.
+function spawnReaper() {
+  try {
+    // globalStorageUri is <sandbox>/User/globalStorage/<ext-id> -> sandbox is three levels up
+    const sandbox = path.resolve(_ctx.globalStorageUri.fsPath, "..", "..", "..");
+    const main = fs.readFileSync(path.join(sandbox, "code.lock"), "utf8").trim();
+    if (!main) return;
+    const child = cp.spawn(path.join(VSTERM_ROOT, "bin", "reap-tree"), [main], {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.unref(); // survive the extension host's exit
+  } catch (e) {
+    console.error("vsterm spawnReaper:", e);
+  }
+}
+
 function deactivate() {
   // Native shutdown hook — invoked on every GRACEFUL window teardown (the X button, Reload
   // Window, quitting the app, and `make stop`'s SIGTERM). Snapshot tab names HERE, synchronously,
   // so a fast close can't out-race VS Code's debounced editor-grid write. (Not called on
   // SIGKILL/crash — by design; we don't trap those, so there's no lingering process to dodge a kill.)
   saveNames();
+  spawnReaper(); // clean up orphan-prone terminal subprocesses once the main process exits
 }
 
 module.exports = { activate, deactivate };

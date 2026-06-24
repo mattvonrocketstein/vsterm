@@ -17,36 +17,24 @@ import subprocess
 import sys
 from pathlib import Path
 
+from vsterm import paths
 from vsterm.console import console
 
 
-# --- locate the repo (bin/, Makefile, specs/) -------------------------------------------
-def _repo_root():
-    """Resolve the vsterm checkout: $VSTERM_ROOT, else the editable-install package parent,
-    else walk up from CWD. (`make init` installs us with `pip install -e`, so the package
-    lives at <root>/vsterm and its parent is the root.)"""
-    env = os.environ.get("VSTERM_ROOT")
-    if env and (Path(env) / "bin").is_dir():
-        return Path(env)
-    cand = Path(__file__).resolve().parent.parent  # <root>/vsterm/cli.py -> <root>
-    if (cand / "bin").is_dir():
-        return cand
-    d = Path.cwd()
-    for p in (d, *d.parents):
-        if (p / "bin").is_dir() and (p / "Makefile").exists():
-            return p
-    return cand
-
-
-ROOT = _repo_root()
+# Installed (non-editable) build: materialize the bundled seed into ~/.vsterm/runtime so the bash
+# tools have a writable working tree. No-op for a dev/editable checkout. Cheap when up to date
+# (a version-stamp check), so it's safe at import.
+paths.ensure_runtime()
+ROOT = paths.repo_root()  # the working tree (bin/, Makefile, specs/) — see vsterm.paths
 BIN = ROOT / "bin"
-PY = sys.executable or "python3"  # the interpreter running us — the venv python once installed
+PY = sys.executable or "python3"  # the interpreter running us — has the `vsterm` package importable
 
 
 # --- process helpers --------------------------------------------------------------------
 def _run(cmd):
-    """Run a child in the repo root with the repo importable (PYTHONPATH), return its code."""
-    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    """Run a child in the working tree. Thread the resolved root and OUR interpreter to the bash
+    tools so an installed copy uses the right `python` (the one with `vsterm`), not a bare python3."""
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "VSTERM_ROOT": str(ROOT), "VSTERM_PYTHON": PY}
     return subprocess.call([str(c) for c in cmd], cwd=str(ROOT), env=env)
 
 
@@ -181,8 +169,11 @@ def c_list(rest):
     return _py("build-specs", "--list")
 
 
-def c_info(rest):
-    return _sh("version-info", *(rest or ["base"]))
+def c_version(rest):
+    """`vsterm version [name] [--json]` — version + diagnostics for a sandbox (default: base)."""
+    from vsterm import version as version_mod
+
+    return version_mod.main(rest)
 
 
 def c_logs(rest):
@@ -244,6 +235,20 @@ def c_signals(rest):
     return 0
 
 
+def c_bootstrap(rest):
+    """`vsterm bootstrap [step…] [--prompt]` — set up shared tooling under ~/.vsterm (was `make init`)."""
+    from vsterm import bootstrap as bootstrap_mod
+
+    return bootstrap_mod.main(rest)
+
+
+def c_extensions(rest):
+    """`vsterm extensions [install|freeze|list]` — manage the shared ~/.vsterm/extensions set."""
+    from vsterm import extensions as ext_mod
+
+    return ext_mod.main(rest or ["install"])
+
+
 def c_build(rest):
     return _py("build-specs", *rest)
 
@@ -283,9 +288,13 @@ GROUPS = [
     ("queries", [
         ("list", "", "list known specs (table) (alias: ls)", c_list),
         ("stat", "[name]", "status summary (all if no name)", c_stat),
-        ("info", "[name]", "diagnostics for a sandbox (default: base)", c_info),
+        ("version", "[name] [--json]", "version + diagnostics (default: base; --json for JSON; alias: info)", c_version),
         ("logs", "<name>", "inspect a sandbox's VS Code logs", c_logs),
         ("screenshot", "<name>", "capture window -> scratch/<name>.png", c_screenshot),
+    ]),
+    ("setup (shared tooling under ~/.vsterm)", [
+        ("bootstrap", "[step…] [--prompt]", "set up shared tooling under ~/.vsterm (was `make init`)", c_bootstrap),
+        ("extensions", "[install|freeze|list]", "manage the shared extension set (~/.vsterm/extensions)", c_extensions),
     ]),
     ("maintenance", [
         ("build", "", "(re)generate workspaces from specs/*.json", c_build),
@@ -293,7 +302,7 @@ GROUPS = [
     ]),
 ]
 
-ALIASES = {"rename": "move", "rm": "remove", "run": "launch", "ls": "list"}
+ALIASES = {"rename": "move", "rm": "remove", "run": "launch", "ls": "list", "info": "version"}
 
 # flat name -> (syntax, desc, handler)
 REGISTRY = {name: (syn, desc, fn) for _, rows in GROUPS for (name, syn, desc, fn) in rows}
@@ -325,6 +334,8 @@ def _print_help():
     names = _spec_names()
     if names:
         console.print(f"[muted]specs:[/] [name]{'  '.join(names)}[/]")
+    if not paths.bootstrapped():  # first-run hint — self-silences once `bootstrap` has run
+        console.print("\n[warn]setup:[/] run [name]vsterm bootstrap[/] once to fetch the managed VS Code + tooling (→ ~/.vsterm)")
     console.print("\n[muted]per-command help: vsterm <command> --help[/]")
 
 
@@ -338,6 +349,8 @@ def main(argv=None):
     if not argv or argv[0] in ("help", "-h", "--help"):
         _print_help()
         return 0
+    if argv[0] in ("--version", "-V"):  # `vsterm --version` -> JSON version/diagnostic data
+        return c_version(["--json"])
     cmd = ALIASES.get(argv[0], argv[0])
     entry = REGISTRY.get(cmd)
     if entry is None:
@@ -345,7 +358,9 @@ def main(argv=None):
         return 2
     rest = argv[1:]
     # `vsterm <cmd> --help` for the simple commands (passthrough cmds forward it instead)
-    if rest in (["-h"], ["--help"]) and cmd not in ("launch", "restart", "recreate", "signal", "make", "build"):
+    if rest in (["-h"], ["--help"]) and cmd not in (
+        "launch", "restart", "recreate", "signal", "make", "build", "bootstrap", "extensions"
+    ):
         _cmd_help(cmd)
         return 0
     return entry[2](rest) or 0

@@ -18,7 +18,7 @@ VSTERM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENDOR="$VSTERM/vendor"
 BACKENDS="starship oh-my-posh"
 
-PY="$VSTERM/.venv/bin/python"
+PY="${VSTERM_PYTHON:-$VSTERM/.venv/bin/python}"
 say() {
   local style="$1"; shift
   if [ -x "$PY" ]; then

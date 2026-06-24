@@ -101,26 +101,112 @@ def _nord_theme():
     }
 
 
+# Matrix (digital-rain) palette. Core is the canonical "Matrix Code Green" scheme — Vampire Black,
+# Dark Green, Islam Green, Erin (the falling-glyph gradient; schemecolor.com/matrix-code-green) —
+# fleshed out with the-matrix.nvim's wider set (foreground, comment, string-yellow, error red, and
+# lighter greens). github.com/luisiacc/the-matrix.nvim
+MATRIX = {
+    "bg": "#0D0208",       # canonical Vampire Black — editor void
+    "bg_dark": "#050505",  # nvim background_dark — sidebar/panels
+    "highlight": "#232323",  # nvim highlight — line/hover
+    "deep": "#003B00",     # canonical Dark Green — selection/borders/tab-active
+    "mid": "#008F11",      # canonical Islam Green — buttons/badges
+    "pure": "#00ff00",     # nvim green
+    "erin": "#00FF41",     # canonical Erin (bright leading glyph) — primary accent/cursor
+    "light": "#56ff56",    # nvim green05
+    "lighter": "#93ff93",  # nvim green0 — brightest text
+    "fg": "#c0ffc0",       # nvim foreground — body text
+    "comment": "#6e8c6e",  # nvim comment — inactive/muted text
+    "gray": "#545854",     # nvim gray3 — line numbers/inactive icons
+    "yellow": "#dae900",   # nvim string — warnings / modified
+    "red": "#ff0000",      # nvim error
+}
+
+
+def _matrix_theme():
+    """A FULL Matrix workbench theme: black void background, green-gradient accents, soft-green
+    text, and a green-dominant ANSI terminal. Same shape as _nord_theme(); keeps the four
+    QUADRANT_KEYS (four green shades) the CSS reads. Palette sourced in MATRIX above."""
+    c = MATRIX
+    return {
+        # quadrant drivers (Frost slot names, four green shades) NW / SW / NE / SE
+        "charts.blue": c["erin"], "charts.green": c["pure"],
+        "charts.purple": c["light"], "charts.orange": c["mid"],
+        # editor — black void, soft-green text, bright-green cursor
+        "editor.background": c["bg"], "editor.foreground": c["fg"],
+        "editor.lineHighlightBackground": c["highlight"], "editor.selectionBackground": c["deep"],
+        "editorCursor.foreground": c["erin"],
+        "editorLineNumber.foreground": c["gray"], "editorLineNumber.activeForeground": c["mid"],
+        "editorWhitespace.foreground": c["deep"],
+        "editorIndentGuide.background1": c["deep"], "editorIndentGuide.activeBackground1": c["mid"],
+        # tabs — green gradient over the void
+        "editorGroupHeader.tabsBackground": c["bg"], "editorGroup.border": c["deep"],
+        "tab.activeBackground": c["deep"], "tab.inactiveBackground": c["bg_dark"],
+        "tab.activeForeground": c["lighter"], "tab.inactiveForeground": c["comment"],
+        "tab.border": c["bg"], "tab.activeBorderTop": c["erin"],
+        # side bar / activity bar / panel
+        "sideBar.background": c["bg_dark"], "sideBar.foreground": c["fg"],
+        "sideBarTitle.foreground": c["lighter"], "sideBarSectionHeader.background": c["deep"],
+        "sideBarSectionHeader.foreground": c["lighter"],
+        "activityBar.background": c["bg"], "activityBar.foreground": c["erin"],
+        "activityBar.inactiveForeground": c["gray"],
+        "activityBarBadge.background": c["mid"], "activityBarBadge.foreground": c["bg"],
+        "panel.background": c["bg"], "panel.border": c["deep"],
+        "panelTitle.activeForeground": c["lighter"], "panelTitle.inactiveForeground": c["comment"],
+        # status bar
+        "statusBar.background": c["deep"], "statusBar.foreground": c["fg"],
+        "statusBar.noFolderBackground": c["deep"], "statusBar.debuggingBackground": c["mid"],
+        "statusBarItem.remoteBackground": c["mid"], "statusBarItem.remoteForeground": c["bg"],
+        # inputs / lists / widgets
+        "input.background": c["bg_dark"], "input.foreground": c["fg"], "input.border": c["deep"],
+        "dropdown.background": c["bg_dark"], "dropdown.foreground": c["fg"],
+        "list.activeSelectionBackground": c["deep"], "list.activeSelectionForeground": c["lighter"],
+        "list.inactiveSelectionBackground": c["bg_dark"], "list.hoverBackground": c["highlight"],
+        "list.highlightForeground": c["erin"],
+        "editorWidget.background": c["bg_dark"], "editorWidget.border": c["deep"],
+        "quickInput.background": c["bg_dark"], "quickInput.foreground": c["fg"],
+        # accents — green gradient
+        "focusBorder": c["erin"], "textLink.foreground": c["erin"], "textLink.activeForeground": c["light"],
+        "button.background": c["mid"], "button.foreground": c["bg"], "button.hoverBackground": c["pure"],
+        "progressBar.background": c["erin"],
+        # diagnostics / git
+        "editorError.foreground": c["red"], "editorWarning.foreground": c["yellow"],
+        "editorInfo.foreground": c["erin"], "editorHint.foreground": c["mid"],
+        "gitDecoration.modifiedResourceForeground": c["yellow"],
+        "gitDecoration.deletedResourceForeground": c["red"],
+        "gitDecoration.untrackedResourceForeground": c["light"],
+        "gitDecoration.addedResourceForeground": c["pure"],
+        "gitDecoration.ignoredResourceForeground": c["gray"],
+        "gitDecoration.conflictingResourceForeground": c["yellow"],
+        "statusBarItem.errorBackground": c["red"], "statusBarItem.warningBackground": c["yellow"],
+        # integrated terminal — green-dominant ANSI
+        "terminal.background": c["bg"], "terminal.foreground": c["fg"], "terminalCursor.foreground": c["erin"],
+        "terminal.ansiBlack": c["bg_dark"], "terminal.ansiBrightBlack": c["gray"],
+        "terminal.ansiRed": c["red"], "terminal.ansiBrightRed": c["red"],
+        "terminal.ansiGreen": c["pure"], "terminal.ansiBrightGreen": c["erin"],
+        "terminal.ansiYellow": c["yellow"], "terminal.ansiBrightYellow": c["yellow"],
+        "terminal.ansiBlue": c["mid"], "terminal.ansiBrightBlue": c["light"],
+        "terminal.ansiMagenta": c["light"], "terminal.ansiBrightMagenta": c["lighter"],
+        "terminal.ansiCyan": c["erin"], "terminal.ansiBrightCyan": c["light"],
+        "terminal.ansiWhite": c["fg"], "terminal.ansiBrightWhite": c["lighter"],
+    }
+
+
 THEMES = {
     # Nord — a FULL per-spec workbench theme (Polar Night bg, Snow Storm text, Frost accents,
     # Aurora diagnostics, full ANSI terminal); see _nord_theme(). Previously this was only the
     # four Frost quadrant accents — now `theme:"nord"` themes the entire window.
     "nord": _nord_theme(),
-    # amber / matrix remain ACCENT-ONLY (just the four quadrant drivers): they recolor the 2x2
-    # quadrant tints + title bar and leave the rest to your base VS Code theme. Flesh them out
-    # the same way as _nord_theme() if you want them to be full themes too.
+    # Matrix — a FULL theme too: the canonical digital-rain green scheme; see _matrix_theme().
+    "matrix": _matrix_theme(),
+    # amber stays ACCENT-ONLY (just the four quadrant drivers): it recolors the 2x2 quadrant tints
+    # + title bar and leaves the rest to your base VS Code theme. Flesh it out like _nord_theme()
+    # / _matrix_theme() to make it a full theme too.
     "amber": {
         "charts.blue": "#ffb000",
         "charts.green": "#ffc233",
         "charts.purple": "#cc8800",
         "charts.orange": "#ff7b00",
-    },
-    # Green phosphor terminal.
-    "matrix": {
-        "charts.blue": "#33ff33",
-        "charts.green": "#9aff33",
-        "charts.purple": "#33ffaa",
-        "charts.orange": "#00cc44",
     },
 }
 
@@ -130,7 +216,7 @@ THEMES = {
 TITLEBARS = {
     "nord": ("#2e3440", "#88c0d0"),    # Polar Night bg, Frost-cyan text
     "amber": ("#1a1200", "#ffb000"),   # near-black bg, amber text
-    "matrix": ("#04140a", "#33ff33"),  # near-black bg, phosphor-green text
+    "matrix": ("#0D0208", "#00FF41"),  # canonical Vampire Black bg, Erin matrix-green text
 }
 
 # Friendly aliases -> canonical theme name (so `theme: "nordic"` and `theme: "nord"` both work).

@@ -78,6 +78,9 @@
     "workbench.preferredHighContrastColorTheme": "Default Dark Modern",
     "accessibility.windowTitleOptimized": false,
     "terminal.integrated.fontSize": 17,
+    // Nerd Font so starship/oh-my-posh prompt glyphs render (install with bin/install-nerd-font;
+    // bin/launch installs it on demand for prompt specs). Falls back to monospace if absent.
+    "terminal.integrated.fontFamily": "'JetBrainsMono Nerd Font Mono', 'JetBrainsMono Nerd Font', monospace",
     "terminal.integrated.mouseWheelZoom": true,
     "terminal.integrated.tabs.location": "left",
     "terminal.integrated.copyOnSelection": true,

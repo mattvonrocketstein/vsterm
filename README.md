@@ -1,21 +1,27 @@
 # ABOUT
 
-vsterm:
-:  VS Code, but as a dedicated terminal multiplexer.
+`vsterm`: VS Code, but as a dedicated terminal multiplexer.
+
+[![tests](https://github.com/mattvonrocketstein/vsterm/actions/workflows/tests.yml/badge.svg)](https://github.com/mattvonrocketstein/vsterm/actions/workflows/tests.yml)
+
+---------------------------
 
 # WHAT
 
-This is **not** a traditional plugin or extension for vscode, and you don't need to be a vscode user.  This repo is really a bunch of automation tooling and idioms for *managing* vsterm's.  Some more terminology:
+This is **not** a traditional plugin or extension for vscode, and you don't need to be a vscode user.  This repo is really a bunch of automation tooling and idioms for *managing* vsterm's.  
 
-**`vsterm`**:
-:  This repo, and the management tool.  It manages 1 or more stripped-down and isolated vscode *sandboxes* with a CRUD-and-snapshot type of vocabulary in a transactional way.  
+Some more terminology:
 
-Why do vsterms need management?  Well, VS Code is stubborn, especially when it comes to all these edge-cases that touch on matters of statefulness, presuming it is always singleton, config corruption and problems with mobility and reproducibility.  In summary even with `--user-data-dir ...` attempts at isolation, things get weird once you're off the happy path.  Plus:
+* **`vsterm`**: A CLI tool for managing one or more vsterm instances.  An instance is a stripped-down, self-contained, and isolated vscode *sandbox* with a CRUD-and-snapshot type of vocabulary.  Sandboxes can be interacted with *transactionally*, frozen to restart from specification, or thawed to track and persist things like pane geometry.
+
+Why do vsterms *need* management?  Well, VS Code is stubborn, especially when it comes to all these edge-cases that touch on matters of statefulness, presuming it is always singleton, config corruption and problems with mobility and reproducibility.  Even with `--user-data-dir ...` attempts at isolation, things get strange once you're off the happy path.  Besides,
 
 * It takes some real convicing to turn it from an editor into a terminal.
 * It takes even more convicing to freeze that setup and make it reproducible.
 
-And besides all that, you might want isolation from any existing vscode-as-editor stuff that's going on.  So back to terminology.  An *instance* of vsterm really has two pieces called a *sandbox* and a *spec*.
+Anyway, **isolation is a feature.**  If you're already a vscode user, you don't want terminal specific shortcuts or other config colliding with your editor, and you don't want a floating external to open editors *inside* the terminal instead of the main vscode instance.  
+
+So back to terminology.  An *instance* of vsterm really has two pieces called a *sandbox* and a *spec*.
 
 **sandbox**:
 :  The `--user-data-dir` ultimately, living at `~/.vsterm.<name>`.  A running instance of a spec.  Might be *disposable* and rebuilt from the spec on each launch.
@@ -25,7 +31,9 @@ And besides all that, you might want isolation from any existing vscode-as-edito
 
 These two objects have different verbs, a small algebra in two families:
 
-*Spec Operators* edit the *definition*. 
+### *Spec Operators* 
+
+Edit the vsterm's *definition*.
 
 * `create` ⇄ `remove` (alias `rm`), 
 * `copy`,
@@ -33,32 +41,81 @@ These two objects have different verbs, a small algebra in two families:
 
 * `move` (alias `rename`)
 
-*Sandbox Operators* manage the *runtime*:
-`stop`, `clean`, `destroy`.
+### *Sandbox Operators* 
 
-*Bridge Operators* use specs and sandboxes: 
+Manage the *runtime*:
+
+* `stop`, `clean`, `destroy`.
+
+### *Bridge Operators* 
+
+Use specs and sandboxes: 
+
 * `launch` spec -> sandbox
 * `snap` sandbox -> spec
 * `freeze`
 
-- **queries**: `list`, `stat`, `info`, `logs`.
+### *Query Operators* 
+
+`list`, `stat`, `info`, `logs`.
 
 (That split is why `remove` deletes a spec while `destroy` only drops its sandbox — and why
 `snap`/`freeze` are *bridge* ops: they read a sandbox and write a spec, the inverse of `launch`.)
+
+---------------------------
+
+## HOW
+
+### Install
+
+There is no PyPI package — install **straight from the repo URL** with pip, pipx, uv, or uvx; no
+clone, no `--editable` flag. The wheel bundles vsterm's runtime tree (the `bin/` tools, the shipped
+specs, `User/` config, the `extension/`), and on first run unpacks it into a writable
+**`~/.vsterm/runtime`** — so a normal non-editable install is self-contained.
+
+```bash
+# install the `vsterm` (+ `vsterm-logs`) command — pick one:
+pipx install    "git+https://github.com/mattvonrocketstein/vsterm.git"
+uv tool install "git+https://github.com/mattvonrocketstein/vsterm.git"
+pip install     "git+https://github.com/mattvonrocketstein/vsterm.git"   # into the active venv
+
+# …or run ad-hoc without installing:
+uvx --from "git+https://github.com/mattvonrocketstein/vsterm.git" vsterm bootstrap
+
+vsterm bootstrap   # one-time: managed VS Code, Nerd Font, process-compose, extensions (-> ~/.vsterm)
+vsterm base        # build + launch a spec
+```
+
+Notes:
+- Everything lives under `~/.vsterm` (override `$VSTERM_HOME`): `runtime/` (the materialized tree +
+  the managed `vendor/code`), `extensions/`, and the per-spec sandboxes `~/.vsterm.<name>`. Upgrading
+  the package re-materializes `runtime/`; `vendor/` and other downloads are preserved.
+- Requires Python ≥ 3.8 and `code` on `PATH` (see **Requirements**); `rich`/`json5` install automatically.
+
+> **Developing vsterm?** Install **editable** from a clone so the CLI runs from your working tree
+> instead of `~/.vsterm/runtime` (`make init` does this plus `vsterm bootstrap` in one go):
+> ```bash
+> git clone https://github.com/mattvonrocketstein/vsterm.git && cd vsterm && pip install -e .
+> ```
+> Pin any tree explicitly with `export VSTERM_ROOT=/path/to/vsterm`.
+
+---------------------------
 
 ## Layout
 
 | Path | Purpose |
 |------|---------|
 | `Makefile` | front door (`make`, `make <name>`, `make stop/<name>`, …) |
-| `specs/<name>.json` | per-spec data (one file per spec): `layout`, `termsPerQuad`, `cwd` |
+| `specs/<name>.json` | per-spec data (one file per spec): `layout`, `terminals_per_quad`, `cwd` |
 | `specs/defaults.json` | window-global settings shared by all specs (e.g. `useFolder`) |
 | `bin/build-specs` | generator: `specs/*.json` → `workspaces/*.code-workspace` |
 | `workspaces/*.code-workspace` | **GENERATED**; each carries its `folderOpen` boot + `cwd` |
 | `User/{settings,keybindings,tasks}.json`, `snippets/` | shared default-profile config (symlinked into each sandbox) |
-| `extensions.txt` / `extensions-disabled.txt` | shared extension set / builtins disabled per launch |
-| `bin/{launch,stop,reset-state,seed-state,clean,build-specs,install-/freeze-extensions,version-info}` | lifecycle |
-| `extensions/`, `.cli-udd/` | git-ignored: shared extensions install + throwaway CLI user-data-dir |
+| `extensions.txt` / `extensions-disabled.txt` | declared shared extension set / builtins disabled per launch (config, stays in repo) |
+| `bin/{launch,stop,reset-state,seed-state,clean,build-specs}` | lifecycle (diagnostics: `vsterm version [--json]`) |
+| `~/.vsterm/{extensions,.cli-udd}/` | **out-of-repo** shared state: installed extensions (`--extensions-dir`) + throwaway CLI user-data-dir. Override root with `$VSTERM_HOME`. Rebuild with `vsterm extensions install`. |
+
+---------------------------
 
 ## Usage
 
@@ -76,19 +133,27 @@ make clean/<name>     # prune that sandbox's regenerable caches
 make destroy/<name>   # remove only the SANDBOX (definition kept; rebuilt next launch)
 make remove/<name>    # delete the spec DEFINITION (entry+workspace+sandbox); alias rm/<name>
 make info/<name>      # diagnostics for a sandbox
-make extensions       # install extensions.txt into the shared extensions dir
+make extensions       # install extensions.txt into ~/.vsterm/extensions
+make init             # one-shot setup: venv, then `vsterm bootstrap` (tooling under ~/.vsterm)
 ```
+
+> Setup is moving to a Python `vsterm bootstrap` (process-compose, managed VS Code, Nerd Font,
+> shared extensions) so vsterm trends toward a pip-installed tool with regenerable shared state
+> under `~/.vsterm` (override `$VSTERM_HOME`) rather than inside the checkout. `make init` runs the
+> venv install, then delegates to `vsterm bootstrap`.
 
 ### How a launch works (`bin/launch <name>`)
 1. `sandbox = ~/.vsterm.<name>`; **symlink** shared config from `vsterm/User/` into it.
 2. ensure the spec's terminal `cwd` exists.
 3. `reset-state` (surgical layout wipe) + `seed-state` (hide Accounts).
-4. `exec code --user-data-dir=<sandbox> --extensions-dir=vsterm/extensions <--disable-extension …> workspaces/<name>.code-workspace`.
+4. `exec code --user-data-dir=<sandbox> --extensions-dir=~/.vsterm/extensions <--disable-extension …> workspaces/<name>.code-workspace`.
 
 If that sandbox's instance is **already running**, launch short-circuits at step 0: it logs
 `already running (pid …)` and brings the existing window to the foreground (`xdotool`),
 without re-bootstrapping. VS Code is single-instance per `--user-data-dir`, so you can't open
 a second copy of the same spec — use a separate spec (or a future `@N` suffix) for that.
+
+---------------------------
 
 ## Specs & layouts
 
@@ -97,7 +162,7 @@ commas are allowed. `specs/defaults.json` holds window-global settings (e.g. `us
 shipped `base`/`notebook`/`rolling` are git-tracked, and any other spec file is personal/"site"
 data, git-ignored by default. Fields: `name`, `out`, `cwd`, and a `layout` (`cwd` may use
 `$HOME`/`$USER`/`~` — it's resolved to an absolute path when the workspace is generated):
-- **`grid`** (default): 2×2 editor grid, `termsPerQuad` terminals per quadrant.
+- **`grid`** (default): 2×2 editor grid, `terminals_per_quad` terminals per quadrant.
 - **`captured`**: an exact layout (`editorLayout` = a `setEditorLayout` spec + `groups` =
   per-group terminal tab names) **captured from a live instance** — see *Frozen specs* below.
   You don't hand-write this; `make freeze/<src>` generates it.
@@ -114,7 +179,7 @@ at the end so the launch focus-matcher still works.)
 
 **`persist: true`** opts a spec out of the boot+wipe model while still giving it a starting
 layout: on **first launch** the boot **seeds** the layout from its recipe (so give a persist
-spec a `layout`/`termsPerQuad` too); after that, `bin/launch` serves a **boot-stripped**
+spec a `layout`/`terminals_per_quad` too); after that, `bin/launch` serves a **boot-stripped**
 workspace and **skips `reset-state`**, with **session revival on**, so VS Code **restores your
 hand-edited layout** instead of rebuilding. Re-seed with `make reseed/<name>` (or `make destroy/<name>`).
 Trade-off: persist layouts live in per-machine binary state (not reproducible across clones) —
@@ -186,7 +251,7 @@ than writing a broken recipe. In-place `freeze`/`thaw` rewrites that spec's own 
 A spec can run commands in **named** terminals via an `automation` map:
 
 ```jsonc
-{ "name": "cmk", "persist": true, "layout": "grid", "termsPerQuad": 2,
+{ "name": "cmk", "persist": true, "layout": "grid", "terminals_per_quad": 2,
   "cwd": "/home/matt/code/...",
   "automation": { "server": ["make serve"], "logs": ["tail -f out.log"] } }
 ```
@@ -237,8 +302,11 @@ Events: `onStartup`, `onWindowFocus`, `onWindowBlur`, `onTerminalOpen`, `onTermi
 `onTerminalFocus`. Each action is a string — `command:<id> [arg]` runs a VS Code command (one
 optional string arg); anything else (optionally `send:`-prefixed) is sent into the **active**
 terminal. This fills the gap left by VS Code (whose only declarative trigger is `folderOpen`) and
-the marketplace (whose automation extensions only hook *save*). Note: per-pane mouse-hover focus
-has no API, but **window** focus does — `onWindowFocus`/`onWindowBlur` are the hookable focus events.
+the marketplace (whose automation extensions only hook *save*). Note: VS Code exposes no per-pane
+mouse-hover focus *event* (window focus is hookable via `onWindowFocus`/`onWindowBlur`); for actual
+focus-follows-mouse — window **and** pane — see **Focus Follows Mouse** below.
+
+---------------------------
 
 ## Custom terminal CSS
 
@@ -267,10 +335,40 @@ The system install (`/usr/share/code`, `/Applications/Visual Studio Code.app`) i
 written, or assumed; nothing leaks into non-vsterm windows. The vendored copy is git-ignored and
 pinned to a version vsterm controls, so a system VS Code update can't silently un-patch you.
 
+### Focus Follows Mouse
+
+A spec can opt into **focus-follows-mouse** with `"focus_on_hover": true`, at two levels:
+
+- **Between windows** — hovering a vsterm window focuses it (no click). VS Code can't do this, so
+  `bin/launch` starts a small detached **`xdotool`** helper (`bin/focus-on-hover`) that activates
+  the spec's window whenever the pointer is over it. X11/Xorg only, and it **degrades gracefully**:
+  if `xdotool` (with `xwininfo` for absolute geometry) isn't installed, it logs a notice and is
+  skipped. The helper locks onto the window id, so a relaunch's old helper exits instead of leaking.
+- **Between panes** — hovering an editor group / terminal *inside* the window focuses it. There is
+  **no extension API** for "focus the group under the cursor" (extensions have no pointer or DOM
+  access), so this runs in the workbench renderer: `User/vsterm-hover.js` is injected into the
+  managed `workbench.html` the same way the CSS is (`bin/managed-code patch`), and on hover it
+  focuses the `.editor-group-container` under the pointer. The workbench CSP is `script-src 'self'`
+  (no `'unsafe-inline'`), so it's injected as an **external same-origin `<script>`**, not inline.
+
+The pane script lives in the **shared** `workbench.html`, so it loads in every vsterm window but
+**self-gates per spec**: `vsterm/layout.py` embeds an invisible zero-width marker (`FOCUS_HOVER_MARK`)
+in the `window.title` of `focus_on_hover` specs, and the script no-ops unless `document.title`
+carries it. A single `focus_on_hover` flag thus drives both the window helper (launch) and the pane
+script (title marker).
+
+> **Reusable on its own.** `User/vsterm-hover.js` is a self-contained ~30-line focus-follows-mouse
+> component that works for **code editors too**, not just terminals. Set its `GATE = ""` (always
+> on) and drop the file into any "Custom CSS and JS" loader to get pane focus-follows-mouse in an
+> ordinary VS Code — no vsterm required.
+
+Caveats: webview tabs (e.g. the Simple Browser) can't be focused this way (no inner `textarea`); the
+DOM selectors are VS Code internals that may shift across versions.
+
 ## Footprint — what's shared vs per-spec
 
 **Shared (safe):** the text config (copied from `vsterm/User` on every launch, so vsterm stays
-the single source of truth), the extensions (`--extensions-dir vsterm/extensions`), and the
+the single source of truth), the extensions (`--extensions-dir ~/.vsterm/extensions`), and the
 vsterm-managed VS Code app itself (`vendor/code`, one copy for all specs). **Not shared** (VS Code treats a user-data-dir as
 single-instance, and we run specs concurrently): `globalStorage`, `workspaceStorage`,
 all Chromium/V8 caches, webview state, logs. A sandbox's *precious* state is KB-scale; the
@@ -322,8 +420,9 @@ spec `cwd`):
 - `code` on `PATH`.
 - `python3` — for `build-specs`, `reset-state`, `seed-state`.
 - `process-compose` — installed by `make init`/`make process-compose` (needs `curl`).
-- No `xdotool` needed: per-spec stop kills the whole separate instance cleanly (no
-  "window terminated" dialog).
+- `xdotool` (+ `xwininfo`) — **optional**, X11 only: used to raise an already-running spec's window
+  and for the `focus_on_hover` window focus-follows-mouse. Everything else (incl. per-spec stop,
+  which kills the whole separate instance cleanly) works without it.
 
 ## Development
 

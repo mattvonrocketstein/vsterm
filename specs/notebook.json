@@ -3,7 +3,7 @@
 {
   "name": "notebook",
   "out": "workspaces/notebook.code-workspace",
-  "termsPerQuad": 1,
+  "terminals_per_quad": 1,
   "cwd": "$HOME/code",
   "theme": "nord",
   "persist": true

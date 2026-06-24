@@ -59,7 +59,7 @@ def test_generate_produces_valid_workspaces():
     if grid:
         v = grid[0]
         cmds = _load_ws(v["name"])["tasks"]["inputs"][0]["args"]["commands"]
-        assert cmds.count("workbench.action.createTerminalEditor") == 4 * int(v.get("termsPerQuad", 1))
+        assert cmds.count("workbench.action.createTerminalEditor") == 4 * int(v.get("terminals_per_quad", 1))
     captured = [v for v in _specs() if v.get("layout") == "captured"]
     if captured:
         cmds = _load_ws(captured[0]["name"])["tasks"]["inputs"][0]["args"]["commands"]
