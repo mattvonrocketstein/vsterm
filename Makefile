@@ -5,41 +5,39 @@
 SHELL := /bin/bash
 BIN   := bin
 
-.DEFAULT_GOAL := help
-.PHONY: help init test tox build list stat stop clean extensions freeze info process-compose code prompt nerd-font release release-watch
+.PHONY: init test tox build list stat stop clean extensions freeze info process-compose code prompt nerd-font release
 VENV  := .venv
 PY    := $(VENV)/bin/python
 STAMP := $(VENV)/.installed
+CMK   := $(VENV)/bin/compose.mk
 CODE_STAMP := vendor/code/.vsterm-patched
 PROMPT_STAMP := vendor/.vsterm-prompt-installed
 
 # Spec names come from the same source as `make list` (specs/<name>.json files).
 SPECS := $(shell $(BIN)/build-specs --names 2>/dev/null)
 
-help: ## list targets
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
-	  | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
-	@echo ""
-	@echo "spec ops (edit the definition):"
-	@echo "  create/<name>     scaffold a new spec, then build"
-	@echo "  copy/<s>/<d>      duplicate a spec definition (no capture)"
-	@echo "  move/<s>/<d>      rename a spec (alias rename/<s>/<d>)"
-	@echo "  thaw/<s>[/<d>]    frozen -> thawed (persist)"
-	@echo "  remove/<name>     delete a spec definition (alias rm/<name>)"
-	@echo "sandbox ops (manage the instance):"
-	@echo "  stop/<name>       stop that spec's instance"
-	@echo "  clean/<name>      prune that sandbox's regenerable caches"
-	@echo "  destroy/<name>    drop only the SANDBOX (definition kept)"
-	@echo "bridge ops (cross spec <-> sandbox):"
-	@echo "  launch/<name>     spec -> sandbox: bootstrap + run (plain '<name>' is a shortcut)"
-	@echo "  snap/<s>[/<d>]    sandbox -> spec: capture CURRENT live layout -> frozen"
-	@echo "  freeze/<s>[/<d>]  sandbox -> spec: thawed -> frozen transition"
-	@echo "queries:"
-	@echo "  stat/<name>       status (state/layout/sandbox); 'make stat' = all"
-	@echo "  info/<name>       diagnostics for that sandbox"
-	@echo "  logs/<name>       inspect a sandbox's VS Code logs"
-	@echo "  screenshot/<name> capture that spec's window -> scratch/<name>.png"
-	@echo "  specs: $(SPECS)"
+# compose.mk (pip-installed via the `dev` extra -> .venv/bin/compose.mk) provides the standard
+# builtins -- notably `help` (auto target listing) and `.DEFAULT_GOAL := __main__` -- plus the
+# canonical `gitops.release` flow.  It lives in the venv, so it's present only after `make init`;
+# `-include` keeps parsing clean before then (run `make init` first).
+# CMK_PLUGINS_DIR points at the plugins the pip shim bundles alongside it (where gitops.cmk
+# lives); JIT-staging lands there too (under .venv, gitignored).
+export CMK_PLUGINS_DIR := $(abspath $(VENV))/share/compose.mk/cmk
+-include $(CMK)
+ifneq ($(wildcard $(CMK)),)
+$(call include.plugins, gitops.cmk)
+# compose.mk's default goal is `__main__`; map bare `make` to its standard target listing.
+__main__: help
+# Watch vsterm's release CI (re-checks the tag, gates on tests, builds + publishes the Release).
+gitops.watch := release.yml
+# The one project-specific release step: bump the single source of truth + commit, so the tag
+# gitops.release creates points at the version-bump commit.  Auto-discovered + run (before the
+# tag) by gitops.release because it matches `gitops.release.*`.  version=/VERSION= both work.
+gitops.release.version:
+	@$(PY) -m vsterm.release "$${VERSION}" \
+	  && git add vsterm/__init__.py \
+	  && git commit -q -m "release: v$${VERSION}"
+endif
 
 init: $(STAMP) ## venv, then `vsterm bootstrap` (process-compose, managed VS Code, prompt backends, Nerd Font, shared extensions under ~/.vsterm); drop into an activated subshell if interactive
 	@$(PY) -m vsterm.cli bootstrap --prompt
@@ -51,12 +49,14 @@ init: $(STAMP) ## venv, then `vsterm bootstrap` (process-compose, managed VS Cod
 	fi
 
 # Real file target: only (re)installs when pyproject.toml changes or the venv is missing.
+# The `dev` extra brings in compose.mk (its pip shim drops compose.mk + the stdlib plugins
+# into the venv), which this Makefile includes for its builtins + the `gitops.release` flow.
 $(STAMP): pyproject.toml
 	@test -d $(VENV) || python3 -m venv $(VENV)
 	@$(PY) -m pip -q install -U pip
 	@$(PY) -m pip -q install -e ".[dev,prompt]"
 	@touch $@
-	@echo ">> installed vsterm + dev deps into $(VENV)"
+	@echo ">> installed vsterm + dev deps (incl. compose.mk) into $(VENV)"
 
 process-compose: ## install process-compose (per-project process manager) if missing
 	@$(PY) -m vsterm.cli bootstrap process-compose
@@ -67,39 +67,14 @@ test: $(STAMP) ## run the smoke-test suite
 tox: $(STAMP) ## run tests via tox (isolated build)
 	@$(PY) -m tox
 
-release: $(STAMP) ## VERSION=X.Y.Z: test, bump+commit+tag, push, then watch the release CI
-	@test -n "$(VERSION)" || { echo ">> usage: VERSION=X.Y.Z make release" >&2; exit 1; }
-	@echo "$(VERSION)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.\-+a-zA-Z0-9]*)$$' \
-	  || { echo ">> VERSION must look like X.Y.Z, optionally with a suffix (got: $(VERSION))" >&2; exit 1; }
-	@[ -z "$$(git status --porcelain)" ] || { echo ">> working tree not clean — commit or stash first" >&2; exit 1; }
-	@[ "$$(git branch --show-current)" = "main" ] || { echo ">> must be on the main branch to release" >&2; exit 1; }
-	@command -v gh >/dev/null || { echo ">> gh CLI not installed (https://cli.github.com) — needed to watch the release run" >&2; exit 1; }
-	@git fetch --quiet origin main
-	@[ "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" ] \
-	  || { echo ">> local main is out of sync with origin/main — pull/push first" >&2; exit 1; }
-	@if git rev-parse "v$(VERSION)" >/dev/null 2>&1; then echo ">> tag v$(VERSION) already exists locally" >&2; exit 1; fi
-	@if git ls-remote --exit-code --tags origin "v$(VERSION)" >/dev/null 2>&1; then echo ">> tag v$(VERSION) already exists on origin" >&2; exit 1; fi
+# Release is delegated to compose.mk's canonical `gitops.release` (included above once it's
+# pip-installed).  This entry gates on a version + the local test suite, then hands off
+# (preflight -> bump+commit -> tag+push -> watch CI).  The recursive `$(MAKE)` re-parses after
+# $(STAMP) has installed compose.mk, so the freshly-`-include`d gitops.release is in scope.
+release: $(STAMP) ## version=X.Y.Z: test, then compose.mk gitops.release (bump + tag + push + watch CI)
+	@test -n "$(VERSION)$(version)" || { echo ">> usage: version=X.Y.Z make release" >&2; exit 1; }
 	@$(MAKE) --no-print-directory test
-	@$(PY) -m vsterm.release "$(VERSION)"
-	@git add vsterm/__init__.py && git commit -q -m "release: v$(VERSION)" && git tag -a "v$(VERSION)" -m "v$(VERSION)"
-	@git push --follow-tags --quiet origin main
-	@echo ">> pushed v$(VERSION) — watching the release CI (builds the wheel/sdist + publishes the GitHub Release)…"
-	@$(MAKE) --no-print-directory release-watch VERSION=$(VERSION)
-
-release-watch: ## VERSION=X.Y.Z: attach to + stream the release CI run for v$(VERSION) to completion
-	@test -n "$(VERSION)" || { echo ">> usage: VERSION=X.Y.Z make release-watch" >&2; exit 1; }
-	@command -v gh >/dev/null || { echo ">> gh CLI not installed (https://cli.github.com)" >&2; exit 1; }
-	@echo ">> waiting for the release run to register (up to 60s)…"
-	@RUN_ID=""; \
-	for i in $$(seq 1 12); do \
-	  RUN_ID=$$(gh run list --workflow=release.yml --branch="v$(VERSION)" --limit=1 \
-	    --json databaseId -q '.[0].databaseId' 2>/dev/null); \
-	  [ -n "$$RUN_ID" ] && break; \
-	  sleep 5; \
-	done; \
-	[ -n "$$RUN_ID" ] || { echo ">> no release run found for v$(VERSION) after 60s (check: gh run list --workflow=release.yml)" >&2; exit 1; }; \
-	echo ">> watching run $$RUN_ID …"; \
-	gh run watch "$$RUN_ID" --exit-status
+	@$(MAKE) --no-print-directory gitops.release
 
 logs/%: ## inspect a sandbox's VS Code logs: make logs/<name>
 	@python3 -m vsterm.logs $*

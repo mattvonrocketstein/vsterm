@@ -7,6 +7,12 @@ build-backend = "hatchling.build"
 [tool.hatch.version]
 path = "vsterm/__init__.py"
 
+# Allow the `dev` extra's direct git ref to compose.mk (a dev/build tool installed on PATH via
+# its pip shim).  Direct references are kept out of runtime [dependencies], so the published
+# wheel's runtime metadata stays clean / PyPI-compatible.
+[tool.hatch.metadata]
+allow-direct-references = true
+
 [project]
 name = "vsterm"
 dynamic = ["version"]
@@ -18,7 +24,15 @@ requires-python = ">=3.8"
 dependencies = ["rich>=13", "json5>=0.9"]
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "tox>=4"]
+# `dev` also pulls compose.mk (the Make/CMK automation lib) onto the venv's PATH via its pip
+# shim -- the Makefile includes it for its standard builtins (help, ...) and the canonical
+# `gitops.release` flow.  It's a direct git ref pinned to v2.0.0, so it's dev/build-only:
+# kept out of runtime [dependencies], and (being a direct URL) never PyPI-published anyway.
+dev = [
+  "pytest>=7",
+  "tox>=4",
+  "compose-mk @ git+https://github.com/Robot-Wranglers/compose.mk.git@v2.0.0#subdirectory=via/pip",
+]
 # Optional: tomli_w gives a fuller TOML serializer for a starship `prompt.config` object. It's
 # NOT required — vsterm.prompt falls back to a built-in stdlib emitter (and a raw TOML string
 # config always works). `make init` installs [dev,prompt] so the venv gets the nicer serializer.
