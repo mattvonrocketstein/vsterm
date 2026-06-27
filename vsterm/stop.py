@@ -49,27 +49,50 @@ def _kill(pid, sig):
         pass
 
 
+def _reap_leftovers(name):
+    """After `code` is down, reap whatever it left behind — the launch's cgroup scope (atomic, catches
+    backgrounded/disowned jobs), or the fallback tagged-`code` tree + a leaked focus-on-hover helper —
+    then drop the launch record. A no-op when there's no record (so a never-launched/already-clean
+    sandbox costs nothing). Best-effort: never let cleanup break `stop`."""
+    try:
+        from vsterm import procs
+
+        rec = procs.read_launch(name)
+        if not rec:
+            return
+        procs.reap_launch(rec)
+        procs.clear_launch(name)
+    except Exception:
+        pass
+
+
 def stop_one(name, mode="soft"):
-    """Stop the sandbox for `name`. Returns True if it killed something, False if nothing was running."""
+    """Stop the sandbox for `name`. Returns True if it killed a live `code`, False if none was running
+    (either way it reaps any leftover process tree and clears the launch record)."""
     sb = paths.sandbox(name)  # new location, with legacy fallback — shared resolver
     pids = _pids_for(sb)
     if not pids:
+        _reap_leftovers(name)  # `code` already gone, but a scope/orphan may still be alive
         return False
     print(f"stop: {name} ({mode} kill) — {' '.join(str(p) for p in pids)}")
+    clean = False
     if mode == "soft":
         main = _main_pid(sb)
         for p in ([main] if main else pids):  # main orchestrates a clean shutdown + state flush
             _kill(p, _signal.SIGTERM)
         for _ in range(WAIT_TICKS):
             if not _pids_for(sb):
-                return True
+                clean = True
+                break
             time.sleep(0.5)
     else:
         for p in pids:
             _kill(p, _signal.SIGTERM)
         time.sleep(1)
-    for p in _pids_for(sb):  # whatever survived the (soft wait | hard 1s) gets SIGKILL
-        _kill(p, _signal.SIGKILL)
+    if not clean:
+        for p in _pids_for(sb):  # whatever survived the (soft wait | hard 1s) gets SIGKILL
+            _kill(p, _signal.SIGKILL)
+    _reap_leftovers(name)  # then sweep the rest of the tree (scope orphans, focus helper) + clear record
     return True
 
 

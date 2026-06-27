@@ -1,7 +1,9 @@
 """Version bump for `make release` — rewrites the single source of truth, vsterm/__init__.py.
 
 `python -m vsterm.release` prints the current version; `python -m vsterm.release X.Y.Z` validates and
-sets it. The Makefile `release` target wraps this with tests, a git commit + tag, and a wheel build.
+sets it. The Makefile `release` target wraps this with tests, a git commit + tag + push; the tagged
+push then drives `.github/workflows/release.yml`, which builds the wheel/sdist and publishes the
+GitHub Release (watched to completion by `make release-watch`).
 """
 import re
 import sys

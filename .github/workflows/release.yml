@@ -1,0 +1,52 @@
+name: release
+
+# Cut by `VERSION=X.Y.Z make release`, which bumps vsterm.__version__, commits, tags v<version>, and
+# pushes. This runs on that tag: it re-checks the tag matches the package version, gates on the test
+# suite, builds the wheel + sdist, and publishes a GitHub Release with the artifacts attached. The
+# local `make release` loops on `gh run watch` until this finishes.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # create the GitHub Release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify tag matches vsterm.__version__
+        env:
+          PYTHONPATH: .
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg="$(python -c 'import vsterm; print(vsterm.__version__)')"
+          if [ "$tag" != "$pkg" ]; then
+            echo "::error::tag v$tag != vsterm.__version__ ($pkg) — bump with 'make release'"
+            exit 1
+          fi
+          echo "releasing v$pkg"
+
+      - name: Install (with dev deps)
+        run: python -m pip install -e ".[dev]"
+
+      - name: Run the smoke-test suite
+        run: pytest -q
+
+      - name: Build wheel + sdist
+        run: |
+          python -m pip install build
+          python -m build
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

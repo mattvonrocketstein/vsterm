@@ -16,6 +16,8 @@ def test_home_override_and_children(monkeypatch, tmp_path):
     assert paths.extensions_dir() == tmp_path / "vt" / "extensions"
     assert paths.cli_udd() == tmp_path / "vt" / ".cli-udd"
     assert paths.bin_dir() == tmp_path / "vt" / "bin"
+    assert paths.launches_dir() == tmp_path / "vt" / "launches"
+    assert paths.launch_sidecar("qa") == tmp_path / "vt" / "launches" / "qa.json"
 
 
 def test_write_cli_shims_is_executable_and_execs_the_given_python(monkeypatch, tmp_path):

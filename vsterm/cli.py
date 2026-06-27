@@ -296,7 +296,8 @@ def c_version(rest):
 
 
 def c_doctor(rest):
-    """`vsterm doctor [--fix]` — check for problems; --fix applies the safe local repairs."""
+    """`vsterm doctor [--fix] [--processes]` — check for problems; --fix applies the safe local
+    repairs; --processes adds the opt-in process-leak sweeps (orphaned code procs + zombies)."""
     from vsterm import doctor
 
     return doctor.main(rest)
@@ -424,7 +425,7 @@ GROUPS = [
         ("list", "", "list known specs (table) (alias: ls)", c_list),
         ("stat", "[name]", "status summary (all if no name)", c_stat),
         ("version", "[name] [--json]", "version + diagnostics (default: base; --json for JSON; alias: info)", c_version),
-        ("doctor", "[--fix]", "check for problems; --fix repairs the fixable ones", c_doctor),
+        ("doctor", "[--fix] [--processes]", "check for problems; --fix repairs; --processes sweeps leaks", c_doctor),
         ("logs", "<name>", "inspect a sandbox's VS Code logs", c_logs),
         ("screenshot", "<name> [outfile]", "capture window -> PNG (alias: cap)", c_screenshot),
     ]),

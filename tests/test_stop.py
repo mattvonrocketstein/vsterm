@@ -9,8 +9,9 @@ from vsterm import stop
 
 
 @pytest.fixture(autouse=True)
-def _no_sleep(monkeypatch):
+def _no_sleep(monkeypatch, tmp_path):
     monkeypatch.setattr(stop.time, "sleep", lambda *_: None)
+    monkeypatch.setenv("VSTERM_HOME", str(tmp_path / "vt"))  # hermetic: no real launch sidecars in play
 
 
 def _kill_recorder(monkeypatch):
@@ -96,3 +97,48 @@ def test_main_parses_hard_flag(monkeypatch):
     monkeypatch.setattr(stop, "stop_one", lambda n, mode="soft": seen.update(name=n, mode=mode) or True)
     stop.main(["--hard", "qa"])
     assert seen == {"name": "qa", "mode": "hard"}
+
+
+# --- reap leftovers: scope/tree teardown + sidecar clear after the kill ladder ------------
+def test_reap_runs_after_kill_and_clears_record(monkeypatch):
+    from vsterm import procs
+
+    monkeypatch.setattr(stop.paths, "sandbox", lambda n: "/sb/qa")
+    monkeypatch.setattr(stop, "_main_pid", lambda sb: 1000)
+    scans = iter([[1000], []])
+    monkeypatch.setattr(stop, "_pids_for", lambda sb: next(scans))
+    _kill_recorder(monkeypatch)
+    rec = {"name": "qa", "anchor": "scope", "sandbox": "/sb/qa"}
+    monkeypatch.setattr(procs, "read_launch", lambda n: rec)
+    reaped, cleared = [], []
+    monkeypatch.setattr(procs, "reap_launch", lambda r: reaped.append(r["name"]))
+    monkeypatch.setattr(procs, "clear_launch", lambda n: cleared.append(n))
+
+    assert stop.stop_one("qa", "soft") is True
+    assert reaped == ["qa"] and cleared == ["qa"]                       # scope reaped + record cleared
+
+
+def test_reap_runs_even_when_code_already_gone(monkeypatch):
+    """`code` dead (nothing for pgrep) but a disowned job may linger in the scope — still reap + clear."""
+    from vsterm import procs
+
+    monkeypatch.setattr(stop.paths, "sandbox", lambda n: "/sb/qa")
+    monkeypatch.setattr(stop, "_pids_for", lambda sb: [])
+    rec = {"name": "qa", "anchor": "scope", "sandbox": "/sb/qa"}
+    monkeypatch.setattr(procs, "read_launch", lambda n: rec)
+    reaped, cleared = [], []
+    monkeypatch.setattr(procs, "reap_launch", lambda r: reaped.append(r["name"]))
+    monkeypatch.setattr(procs, "clear_launch", lambda n: cleared.append(n))
+
+    assert stop.stop_one("qa", "soft") is False                        # no live code -> "nothing running"
+    assert reaped == ["qa"] and cleared == ["qa"]                       # but leftovers still reaped
+
+
+def test_reap_is_noop_without_a_record(monkeypatch):
+    from vsterm import procs
+
+    monkeypatch.setattr(stop.paths, "sandbox", lambda n: "/sb/qa")
+    monkeypatch.setattr(stop, "_pids_for", lambda sb: [])
+    monkeypatch.setattr(procs, "read_launch", lambda n: None)          # never launched / already cleared
+    monkeypatch.setattr(procs, "reap_launch", lambda r: pytest.fail("nothing to reap"))
+    assert stop.stop_one("qa", "soft") is False

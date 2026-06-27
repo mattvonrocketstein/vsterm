@@ -2,8 +2,10 @@
 
 Reports problems (parse errors, name collisions, orphan/legacy sandboxes, missing tooling, …).
 `--fix` opts into the proposed repairs for the checks that have a SAFE, LOCAL auto-fix (rebuild
-workspaces, migrate legacy sandboxes); destructive or network repairs (deleting a sandbox, fetching
-the managed VS Code) are only ever *suggested*, never applied automatically.
+workspaces, migrate legacy sandboxes, reap a stopped sandbox's leaked process tree); destructive or
+network repairs (deleting a sandbox, fetching the managed VS Code) are only ever *suggested*, never
+applied automatically. `--processes` adds opt-in, whole-process-table sweeps for orphaned `code`
+processes and zombies (the "draconian" leak detection); see vsterm.procs.
 """
 import os
 import shutil
@@ -179,18 +181,100 @@ def _check_pc_servers():
                     fix=fix, fix_label="remove the dead sockets/sidecars")]
 
 
-_CHECKS = (_check_managed_code, _check_specs, _check_workspaces,
-           _check_orphan_sandboxes, _check_legacy_sandboxes, _check_pc_servers, _check_optional_tools)
+def _check_stale_launches():
+    """Launch records whose `code` is gone. If its process tree is still alive (a cgroup scope with
+    survivors, leftover tagged `code` procs, or a leaked focus-on-hover helper) it's a LEAK — fixable
+    by reaping it. If nothing's left it's just a stale record — fixable by dropping the file. Always-on
+    and safe: the cgroup/tagged-`code` reap can only touch this sandbox's own processes."""
+    from vsterm import procs
+
+    if not paths.launches_dir().is_dir():
+        return [Finding(OK, "no launch records")]
+    leaked, stale, live = [], [], 0
+    for rec in procs.iter_launches():
+        name, sb = rec.get("name"), rec.get("sandbox")
+        if sb and paths._sandbox_running(sb):
+            live += 1
+        elif procs.launch_has_survivors(rec):
+            leaked.append(name)
+        else:
+            stale.append(name)
+
+    out = []
+    if leaked:
+        def fix_leaked():
+            for n in leaked:
+                rec = procs.read_launch(n) or {}
+                procs.reap_launch(rec)
+                procs.clear_launch(n)
+            return True, f"reaped {len(leaked)} leaked process tree(s)"
+
+        out.append(Finding(WARN, f"{len(leaked)} stopped sandbox(es) still have live processes: "
+                           f"{', '.join(leaked)}", fix=fix_leaked, fix_label="reap the leaked tree(s)"))
+    if stale:
+        def fix_stale():
+            for n in stale:
+                procs.clear_launch(n)
+            return True, f"cleared {len(stale)} stale launch record(s)"
+
+        out.append(Finding(WARN, f"{len(stale)} stale launch record(s) (sandbox gone, no live procs): "
+                           f"{', '.join(stale)}", fix=fix_stale, fix_label="remove the stale record(s)"))
+    if not out:
+        return [Finding(OK, f"{live} live launch(es), no leaks" if live else "no launch records")]
+    return out
 
 
-def collect():
-    """Run every check; return a flat list[Finding] (no repairs applied)."""
+def _check_orphan_code_processes():
+    """Whole-process-table sweep (opt-in, --processes): a sandbox that ISN'T running but still has
+    `code` processes tagged with its --user-data-dir — orphaned helpers from a half-killed instance
+    (incl. ones launched with no cgroup anchor, so `_check_stale_launches` didn't see them)."""
+    from vsterm import procs
+
+    orphaned = []
+    for n, p in paths.sandboxes():
+        if paths._sandbox_running(p):
+            continue
+        if procs.code_procs_for(p):
+            orphaned.append((n, p))
+    if not orphaned:
+        return [Finding(OK, "no orphaned code processes")]
+
+    def fix():
+        total = sum(procs.reap_code_procs(p) for _, p in orphaned)
+        return True, f"reaped {total} process(es) across {len(orphaned)} sandbox(es)"
+
+    return [Finding(WARN, f"{len(orphaned)} stopped sandbox(es) have orphaned code processes: "
+                    f"{', '.join(n for n, _ in orphaned)}", fix=fix, fix_label="kill the orphaned code procs")]
+
+
+def _check_zombies():
+    """Whole-process-table sweep (opt-in, --processes): defunct (state Z) processes. Zombies can't be
+    killed — only the parent reaping them (or dying) clears them — so this reports, it never signals."""
+    from vsterm import procs
+
+    z = procs.zombies()
+    if not z:
+        return [Finding(OK, "no zombie processes")]
+    sample = ", ".join(f"{comm}({pid})←ppid {ppid}" for pid, ppid, comm in z[:6])
+    return [Finding(WARN, f"{len(z)} zombie (defunct) process(es)", detail=sample,
+                    advice="harmless but leaked — their parent must reap them; restart/kill the parent")]
+
+
+_CHECKS = (_check_managed_code, _check_specs, _check_workspaces, _check_orphan_sandboxes,
+           _check_legacy_sandboxes, _check_pc_servers, _check_stale_launches, _check_optional_tools)
+# opt-in (--processes): whole-process-table sweeps, kept out of the default fast/quiet run
+_DEEP_CHECKS = (_check_orphan_code_processes, _check_zombies)
+
+
+def collect(processes=False):
+    """Run every check; return a flat list[Finding] (no repairs applied). `processes` adds the opt-in
+    whole-process-table sweeps."""
     specs, bad = _load_specs()
     names = {obj["name"] for obj, _ in specs}
     args = {_check_specs: (specs, bad), _check_workspaces: (specs,),
             _check_orphan_sandboxes: (names,), _check_optional_tools: (specs,)}
     out = []
-    for check in _CHECKS:
+    for check in _CHECKS + (_DEEP_CHECKS if processes else ()):
         try:
             out += check(*args.get(check, ()))
         except Exception as e:  # a broken check must not take down the whole report
@@ -205,8 +289,9 @@ def _p(msg, style):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     do_fix = "--fix" in argv
+    do_procs = "--processes" in argv or "--procs" in argv
     console.print("[bold]vsterm doctor[/]")
-    findings = collect()
+    findings = collect(processes=do_procs)
     errors = warns = fixed = 0
     fixable = 0
     for f in findings:

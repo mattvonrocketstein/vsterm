@@ -16,10 +16,9 @@ Some more terminology:
 
 Why do vsterms *need* management?  Well, VS Code is stubborn, especially when it comes to all these edge-cases that touch on matters of statefulness, presuming it is always singleton, config corruption and problems with mobility and reproducibility.  Even with `--user-data-dir ...` attempts at isolation, things get strange once you're off the happy path.  Besides,
 
-* It takes some real convincing to turn it from an editor into a terminal.
-* It takes even more convincing to freeze that setup and make it reproducible.
-
-Anyway, **isolation is a feature.**  If you're already a vscode user, you don't want terminal specific shortcuts or other config colliding with your editor, and you don't want a floating external to open editors *inside* the terminal instead of the main vscode instance.  
+1. It takes some real convincing to turn it from an editor into a terminal.
+1. It takes even more convincing to freeze that setup and make it reproducible.
+1.  Actually, **isolation is a feature.**  If you're already a vscode user, you don't want experimental terminal-specific config colliding with your main editor.  You also don't want a floating external *shell manager* to open editors *inside* the terminal instead of the main vscode instance.  
 
 ## CONCEPTS 
 
@@ -33,50 +32,44 @@ Back to terminology.  An *instance* of vsterm really has two pieces called a *sa
 
 The operator vocabulary splits four ways, by what it touches:
 
-* **Spec ops** — edit the *definition*: `create` ⇄ `remove` (alias `rm`), `copy`, `move`
+* **Specfication operators:**  edit the *definition*: `create` ⇄ `remove` (alias `rm`), `copy`, `move`
   (alias `rename`), `thaw`.
-* **Sandbox ops** — manage the *runtime*: `stop`, `clean`, `destroy`.
-* **Bridge ops** — cross the two: `launch` (spec → sandbox), `snap`/`freeze` (sandbox → spec).
-* **Query ops** — `list`, `stat`, `version` (alias `info`), `logs`.
+* **Sandbox operators:**  manage the *runtime*: `stop`, `clean`, `destroy`.
+* **Bridge operators:**  cross the two: `launch` (spec → sandbox), `snap`/`freeze` (sandbox → spec).
+* **Query operators:**  `list`, `stat`, `version` (alias `info`), `logs`.
 
-(That split is why `remove` deletes a spec while `destroy` only drops its sandbox — and why
-`snap`/`freeze` are *bridge* ops: they read a sandbox and write a spec, the inverse of `launch`.)
+So not to get into taxonomizing, and *user workflows* can often ignore the details here, but the splits are an important mental model.  Whereas `remove` deletes a spec, `destroy` only drops its sandbox; meanwhile `snap` / `freeze` are *bridge* ops: they read a sandbox and write a spec, the inverse of `launch`.
 
-### *Workflows*
+### Workflows
 
 Those operators compose into a handful of everyday flows (all via the `vsterm` CLI):
 
-- **Set up once** — `vsterm bootstrap` fetches the managed VS Code + tooling into `~/.vsterm`,
+- **Set up once:**  `vsterm bootstrap` fetches the managed VS Code + tooling into `~/.vsterm`,
   then `vsterm base` builds and launches a shipped spec.
-- **Make your own spec** — `vsterm copy base work` (or `vsterm create work`), edit its
+- **Make your own spec:**  `vsterm copy base work` (or `vsterm create work`), edit its
   `specs/work.json` (`cwd`, `theme`, `terminals_per_quad`, `automation`, …), then `vsterm work`.
-- **Capture a layout you like** — launch it, drag panes / rename tabs, then `vsterm snap work`
+- **Capture a layout you like:**  launch it, drag panes / rename tabs, then `vsterm snap work`
   freezes the *current* arrangement into a reproducible recipe — it reboots to exactly that.
-- **…or let edits stick** — `vsterm thaw work` flips the spec to *persist* (thawed): your
+- **…or let edits stick:**  `vsterm thaw work` flips the spec to *persist* (thawed): your
   hand-tuned layout is restored each launch instead of rebuilt. (frozen = identical every launch;
   thawed = mutable & sticky — see *frozen vs thawed*.)
-- **Run it** — `vsterm <name>` launches, or focuses the window if it's already up;
+- **Run it:**  `vsterm <name>` launches, or focuses the window if it's already up;
   `vsterm restart <name>` and `vsterm stop [name]` do the obvious. `vsterm list` / `vsterm stat`
   show what exists and what's running.
-- **Automate** — a spec's `automation` map (plus `automation_bar`) gives named tabs startup
+- **Automate:**  a spec's `automation` map (plus `automation_bar`) gives named tabs startup
   commands and an activity-bar menu that creates them on click — see *Name-based automation*.
-- **Tidy up** — `vsterm clean` prunes caches; `vsterm destroy <name>` drops just the sandbox
+- **Tidy up:**  `vsterm clean` prunes caches; `vsterm destroy <name>` drops just the sandbox
   (keeps the spec); `vsterm remove <name>` deletes the spec outright; `vsterm version <name>`
   prints diagnostics.
 
 ---------------------------
 
-## HOW
+## Install
 
-### Install
-
-There is no PyPI package — install **straight from the repo URL** with pip, pipx, uv, or uvx; no
-clone, no `--editable` flag. The wheel bundles vsterm's runtime tree (the `bin/` tools, the shipped
-specs, `User/` config, the `extension/`), and on first run unpacks it into a writable
-**`~/.vsterm/runtime`** — so a normal non-editable install is self-contained.
+Install **straight from the repo URL** with pip, pipx, uv, or uvx; no clone, no `--editable` flag. The wheel bundles vsterm's runtime tree (the `bin/` tools, the shipped specs, `User/` config, the `extension/`), and on first run unpacks it into a writable **`~/.vsterm/runtime`:**  so a normal non-editable install is self-contained.
 
 ```bash
-# install the `vsterm` (+ `vsterm-logs`) command — pick one:
+# Pick one:
 pipx install    "git+https://github.com/mattvonrocketstein/vsterm.git"
 uv tool install "git+https://github.com/mattvonrocketstein/vsterm.git"
 pip install     "git+https://github.com/mattvonrocketstein/vsterm.git"   # into the active venv
@@ -84,8 +77,12 @@ pip install     "git+https://github.com/mattvonrocketstein/vsterm.git"   # into 
 # …or run ad-hoc without installing:
 uvx --from "git+https://github.com/mattvonrocketstein/vsterm.git" vsterm bootstrap
 
-vsterm bootstrap   # one-time: managed VS Code, Nerd Font, process-compose, extensions (-> ~/.vsterm)
-vsterm base        # build + launch a spec
+# one-time bootstrap:
+# managed VS Code, Nerd Font, process-compose, extensions to ~/.vsterm
+vsterm bootstrap
+
+# your workflows here
+vsterm ...
 ```
 
 Notes:
@@ -135,6 +132,7 @@ vsterm clean [name]    # prune a sandbox's regenerable caches (all if no name)
 vsterm destroy <name>  # drop only the SANDBOX (definition kept; rebuilt next launch)
 vsterm remove <name>   # delete the spec DEFINITION (entry+workspace+sandbox; alias: rm)
 vsterm version [name]  # version + diagnostics  (--json for machine output)
+vsterm doctor          # health check  (--fix repairs; --processes sweeps leaked/zombie procs)
 vsterm bootstrap       # (re)fetch the managed tooling under ~/.vsterm
 vsterm extensions      # install extensions.txt into ~/.vsterm/extensions
 ```
@@ -158,14 +156,14 @@ a second copy of the same spec — use a separate spec (or a future `@N` suffix)
 
 ## Specs & layouts
 
-Each spec is its own file `specs/<name>.json`, **JSON5** — `//` and `/* */` comments and trailing
+Each spec is its own file `specs/<name>.json`, **JSON5:**  `//` and `/* */` comments and trailing
 commas are allowed. `specs/defaults.json` holds window-global settings (e.g. `useFolder`); the
 shipped `base`/`notebook` are git-tracked, and any other spec file is personal/"site"
 data, git-ignored by default. Fields: `name`, `out`, `cwd`, and a `layout` (`cwd` may use
 `$HOME`/`$USER`/`~` — it's resolved to an absolute path when the workspace is generated):
 - **`grid`** (default): 2×2 editor grid, `terminals_per_quad` terminals per quadrant.
 - **`captured`**: an exact layout (`editorLayout` = a `setEditorLayout` spec + `groups` =
-  per-group terminal tab names) **captured from a live instance** — see *Frozen specs* below.
+  per-group terminal tab names) **captured from a live instance:**  see *Frozen specs* below.
   You don't hand-write this; `make freeze/<src>` generates it.
 
 Add a spec: add an entry (or `make create/<name>`), `make build`, then `make launch/<name>`.
@@ -188,18 +186,23 @@ recolor the four editor-group **quadrant** accents (the one per-cell color that 
 
 - **`nord`** (alias `nordic`), **`dracula`**, **`tokyo-night`** (alias `tokyonight`), **`matrix`**
   (alias `green`) — full palettes;
-- **`amber`** — accent-only (just the four quadrant tints + title bar).
+- **`amber`:**  accent-only (just the four quadrant tints + title bar).
 
 Add one by dropping a `name → colorCustomizations` dict into `vsterm/themes.py:THEMES` — reuse a
 canonical upstream palette (e.g. Dracula's, embedded verbatim) and add only the vsterm-specific layer.
+
+#### Theme Gallery
 
 | `theme: "dracula"` | `theme: "tokyo-night"` |
 |:---:|:---:|
 | ![dracula theme demo](docs/img/dracula-demo.png) | ![tokyo-night theme demo](docs/img/tokyo-night-demo.png) |
 
-Each is the canonical upstream palette (full workbench + ANSI terminal) over vsterm's 2×2 grid, with
-cool quadrant accents and a matching prompt. Reproduce by setting the `theme` (and an accent-matched
-prompt) on any spec — these shots are `qa` with a Dracula / Tokyo Night starship skin.
+The **shell prompt** is a separate, accent-matched layer (a spec's `prompt` field), so the same theme
+reads differently per backend. The two bundled backends, on the same themed terminals:
+
+| `prompt`: starship | `prompt`: oh-my-posh |
+|:---:|:---:|
+| ![starship prompt demo](docs/img/starship-demo.png) | ![oh-my-posh prompt demo](docs/img/omp-demo.png) |
 
 **`persist: true`** opts a spec out of the boot+wipe model while still giving it a starting
 layout: on **first launch** the boot **seeds** the layout from its recipe (so give a persist
@@ -244,7 +247,7 @@ vsterm thaw <src> [dest]      # frozen -> thawed: turn on persist (keeps layout 
 
 Per-verb rules:
 - `copy`: errors if `<src>` is missing (→ `vsterm create <src>`) or `<dest>` exists (→ `vsterm remove <dest>`).
-  **`copy` does not capture** — it duplicates the *stored* `editorLayout`. To clone a window's
+  **`copy` does not capture:**  it duplicates the *stored* `editorLayout`. To clone a window's
   *current* arrangement use `snap`.
 - `move`: same create/remove errors; renames the entry **in place**, relocates the sandbox
   `<src>` → `<dest>` (under `~/.vsterm/sandboxes/`), and drops the stale `<src>` workspace. The source must
@@ -254,7 +257,7 @@ Per-verb rules:
   captures it into a `layout:"captured"` recipe — works on **any** state (frozen or thawed),
   in place (refresh the snapshot) or to a new `<dest>`. `--force` captures the on-disk state
   without stopping. This is how you re-snapshot a frozen spec after rearranging it.
-- `freeze`: the thawed→frozen **transition** — errors if `<src>` is already frozen (use `snap`
+- `freeze`: the thawed→frozen **transition:**  errors if `<src>` is already frozen (use `snap`
   to re-capture a frozen one).
 - `thaw`: errors if `<src>` is **already thawed**.
 
@@ -296,7 +299,7 @@ This is injected into the workspace settings as `vsterm.automation` and read by 
 **`vsterm-automation`** extension (`extension/`, plain JS, symlinked into the shared
 extensions dir by `bin/launch`). The automation is **event-driven**: it `sendText`s each
 entry's commands into the terminal whose **name** matches the key **whenever that tab
-appears** — at startup, after a persisted terminal revives, or later if you open/rename one.
+appears:**  at startup, after a persisted terminal revives, or later if you open/rename one.
 It runs **once per tab** and **re-arms when the tab closes** (close it and open a new tab of
 the same name → it runs again). It also adds:
 - `vsterm.focusTerminal` — focus a terminal by name; pass a name via a keybinding
@@ -375,12 +378,12 @@ pinned to a version vsterm controls, so a system VS Code update can't silently u
 
 A spec can opt into **focus-follows-mouse** with `"focus_on_hover": true`, at two levels:
 
-- **Between windows** — hovering a vsterm window focuses it (no click). VS Code can't do this, so
+- **Between windows:**  hovering a vsterm window focuses it (no click). VS Code can't do this, so
   `bin/launch` starts a small detached **`xdotool`** helper (`bin/focus-on-hover`) that activates
   the spec's window whenever the pointer is over it. X11/Xorg only, and it **degrades gracefully**:
   if `xdotool` (with `xwininfo` for absolute geometry) isn't installed, it logs a notice and is
   skipped. The helper locks onto the window id, so a relaunch's old helper exits instead of leaking.
-- **Between panes** — hovering an editor group / terminal *inside* the window focuses it. There is
+- **Between panes:**  hovering an editor group / terminal *inside* the window focuses it. There is
   **no extension API** for "focus the group under the cursor" (extensions have no pointer or DOM
   access), so this runs in the workbench renderer: `User/vsterm-hover.js` is injected into the
   managed `workbench.html` the same way the CSS is (`bin/managed-code patch`), and on hover it
@@ -411,6 +414,31 @@ all Chromium/V8 caches, webview state, logs. A sandbox's *precious* state is KB-
 hundreds of MB are disposable caches → `make clean` / `make destroy`. Sandboxes are cheap
 to recreate. (Shell history is already OS-shared via `~/.bash_history`.)
 
+### Process lifecycle & leak cleanup
+
+A sandbox's terminals spawn shells, and those spawn jobs — some of which `disown` or `setsid`
+to outlive their pane. So *how* a window dies matters: a graceful close runs the extension's
+`deactivate()` → `bin/reap-tree` (which walks the `code` process tree and kills the orphans),
+but a `kill -9` or crash skips that, and a backgrounded/disowned job escapes a plain
+process-group kill entirely.
+
+To make leaks the exception rather than the rule, **`vsterm launch` anchors each instance in
+its own cgroup:**  a transient `systemd --user` scope (`vsterm-<name>.scope`). A child can
+`setsid`/`disown` all it likes but it **cannot leave the cgroup**, so "everything this sandbox
+spawned" is exactly the scope, and tearing it down is one atomic, scoped operation that can't
+touch anything else. `vsterm stop` reaps the scope after flushing state (so even `--hard` and
+crash-leftovers are cleaned), and a relaunch first clears any stale scope. Where
+`systemd-run`/cgroup-v2 isn't available (macOS, non-systemd Linux) launch falls back to the
+plain exec + `reap-tree` path, and cleanup falls back to matching `code`'s own children by
+their `--user-data-dir` tag. Each launch drops a small record under `~/.vsterm/launches/` so
+stop/doctor can find what to reap. (See `vsterm/procs.py`.)
+
+**`vsterm doctor`** is the safety net. By default it flags **stale launch records** and
+**leaked process trees** (a stopped sandbox whose scope still has live processes) and `--fix`
+reaps them. The opt-in **`vsterm doctor --processes`** adds the draconian whole-process-table
+sweeps: orphaned `code` processes (tagged but parentless) and **zombies** (reported only —
+a defunct process can't be killed, only its parent can reap it).
+
 ## Per-project process management
 
 vsterm adopts **[process-compose](https://github.com/F1bonacc1/process-compose)** as its
@@ -424,13 +452,13 @@ Rather than running it raw in a terminal, vsterm owns process-compose as a **man
 lifecycle-aware service** through the **`vsterm pc`** command. Per project (≈ the dir holding
 `process-compose.yaml`) it runs **one detached, headless server** over a **unix socket** under
 `~/.vsterm/pc/`, so:
-- **no port collision** — each project gets its own UDS (`~/.vsterm/pc/<hash(dir)>.sock`), not the
+- **no port collision:**  each project gets its own UDS (`~/.vsterm/pc/<hash(dir)>.sock`), not the
   shared TCP **8080** that `--no-server` existed only to dodge;
-- **remotely controllable** — `attach` (TUI), `down` (graceful teardown), `list`, `status` all
+- **remotely controllable:**  `attach` (TUI), `down` (graceful teardown), `list`, `status` all
   reach the running stack from any terminal, unlike `--no-server`;
-- **survives reloads** — the server is detached from the window's process tree, so a Reload or
+- **survives reloads:**  the server is detached from the window's process tree, so a Reload or
   relaunch re-attaches the live stack instead of restarting it (and the reaper won't kill it);
-- **clean teardown** — `down` is process-compose's own graceful shutdown of the supervised tree
+- **clean teardown:**  `down` is process-compose's own graceful shutdown of the supervised tree
   (it owns its children), so no orphans. `vsterm stop` runs it automatically (see below).
 
 ```text
@@ -441,7 +469,7 @@ vsterm pc list     # all managed servers and whether each is live
 vsterm pc status   # process list for this project's stack
 ```
 
-Everything is **driven by your cwd + the file** — `vsterm pc` walks **up** from the current
+Everything is **driven by your cwd + the file:**  `vsterm pc` walks **up** from the current
 directory to the nearest `process-compose.yaml`/`.yml` and derives the server address from that
 dir, so any terminal anywhere inside the project hits the same server with no port, name, or
 registry to maintain. Two specs on the same project share one server. `vsterm pc up` from a dir
@@ -455,7 +483,7 @@ server record (sidecar present, server dead) and `--fix` clears it.
 Three equivalent ways to fire `vsterm pc up` — the `automation` key is **optional**, just an
 auto-trigger:
 
-**1. Manually** — a terminal in the project → `vsterm pc up`. Zero spec config; works in any spec.
+**1. Manually:**  a terminal in the project → `vsterm pc up`. Zero spec config; works in any spec.
 
 **2. The `automation`-tab convention (zero config).** Whenever a terminal tab **named
 `automation`** appears (case-insensitive, at startup or later), the `vsterm-automation` extension
@@ -480,6 +508,9 @@ spec `cwd`):
 - `xdotool` (+ `xwininfo`) — **optional**, X11 only: used to raise an already-running spec's window
   and for the `focus_on_hover` window focus-follows-mouse. Everything else (incl. per-spec stop,
   which kills the whole separate instance cleanly) works without it.
+- `systemd-run` + cgroup-v2 + a user systemd manager — **optional**, Linux only: lets launches run in
+  their own cgroup so a sandbox's whole process tree is reaped as a unit (see *Process lifecycle &
+  leak cleanup*). Absent it, vsterm falls back to process-tree/tag-based cleanup — nothing breaks.
 
 ## Development
 
@@ -491,7 +522,20 @@ make init     # create .venv and install vsterm (editable) + dev tools (pytest, 
 make test     # run the smoke-test suite (pins behavior)
 make tox      # run the suite in an isolated build
 make logs/<name> # inspect a sandbox's VS Code logs (vsterm-logs)
+VERSION=X.Y.Z make release   # see Releasing below
 ```
+
+### Releasing
+
+`VERSION=X.Y.Z make release` cuts a release in one shot. It checks the working tree is clean and
+`main` is in sync with origin, runs the tests, then bumps the single source of truth
+(`vsterm/__init__.py` `__version__` — surfaced everywhere: `vsterm.__version__`, `vsterm version`,
+`vsterm --version`, and the wheel metadata via hatch), commits `release: vX.Y.Z`, tags `vX.Y.Z`, and
+pushes. The tag triggers `.github/workflows/release.yml`, which re-verifies the tag matches
+`__version__`, re-runs the suite, builds the wheel + sdist, and publishes a GitHub Release with the
+artifacts attached — and `make release` **watches that run to completion** (`gh run watch`, so a CI
+failure fails your release). Needs the `gh` CLI authenticated. Re-attach to an in-flight run with
+`VERSION=X.Y.Z make release-watch`.
 
 Structure:
 - `vsterm/layout.py` — pure boot-recipe logic (grid + captured); the single source of

@@ -44,6 +44,17 @@ def pc_dir() -> Path:
     return home() / "pc"
 
 
+def launches_dir() -> Path:
+    """Home for per-launch records (one JSON sidecar per spec launch). Lets `stop`/`doctor` find and
+    reap a sandbox's whole process tree — its cgroup scope, or the fallback set — after the window is
+    gone (incl. ungraceful exits). See vsterm.procs."""
+    return home() / "launches"
+
+
+def launch_sidecar(name) -> Path:
+    return launches_dir() / f"{name}.json"
+
+
 def bin_dir() -> Path:
     """Stable on-PATH dir for the vsterm CLI shims (see write_cli_shims). bin/launch prepends this
     to spec terminals' PATH, so `vsterm …` (e.g. `vsterm pc up`) works there without a venv active."""

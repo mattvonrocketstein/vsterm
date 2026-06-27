@@ -6,7 +6,7 @@ SHELL := /bin/bash
 BIN   := bin
 
 .DEFAULT_GOAL := help
-.PHONY: help init test tox build list stat stop clean extensions freeze info process-compose code prompt nerd-font release
+.PHONY: help init test tox build list stat stop clean extensions freeze info process-compose code prompt nerd-font release release-watch
 VENV  := .venv
 PY    := $(VENV)/bin/python
 STAMP := $(VENV)/.installed
@@ -67,16 +67,39 @@ test: $(STAMP) ## run the smoke-test suite
 tox: $(STAMP) ## run tests via tox (isolated build)
 	@$(PY) -m tox
 
-release: $(STAMP) ## VERSION=X.Y.Z make release — test, bump vsterm/__init__.py, commit, tag v$(VERSION), build wheel
+release: $(STAMP) ## VERSION=X.Y.Z: test, bump+commit+tag, push, then watch the release CI
 	@test -n "$(VERSION)" || { echo ">> usage: VERSION=X.Y.Z make release" >&2; exit 1; }
-	@git diff --quiet && git diff --cached --quiet || { echo ">> working tree not clean — commit or stash first" >&2; exit 1; }
+	@echo "$(VERSION)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.\-+a-zA-Z0-9]*)$$' \
+	  || { echo ">> VERSION must look like X.Y.Z, optionally with a suffix (got: $(VERSION))" >&2; exit 1; }
+	@[ -z "$$(git status --porcelain)" ] || { echo ">> working tree not clean — commit or stash first" >&2; exit 1; }
+	@[ "$$(git branch --show-current)" = "main" ] || { echo ">> must be on the main branch to release" >&2; exit 1; }
+	@command -v gh >/dev/null || { echo ">> gh CLI not installed (https://cli.github.com) — needed to watch the release run" >&2; exit 1; }
+	@git fetch --quiet origin main
+	@[ "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" ] \
+	  || { echo ">> local main is out of sync with origin/main — pull/push first" >&2; exit 1; }
+	@if git rev-parse "v$(VERSION)" >/dev/null 2>&1; then echo ">> tag v$(VERSION) already exists locally" >&2; exit 1; fi
+	@if git ls-remote --exit-code --tags origin "v$(VERSION)" >/dev/null 2>&1; then echo ">> tag v$(VERSION) already exists on origin" >&2; exit 1; fi
 	@$(MAKE) --no-print-directory test
 	@$(PY) -m vsterm.release "$(VERSION)"
 	@git add vsterm/__init__.py && git commit -q -m "release: v$(VERSION)" && git tag -a "v$(VERSION)" -m "v$(VERSION)"
-	@{ command -v uv >/dev/null && uv build --wheel -o dist; } \
-	  || $(PY) -m build --wheel 2>/dev/null \
-	  || echo ">> (skipped wheel build — install 'uv' or 'python -m build')"
-	@echo ">> released v$(VERSION) — tagged; push with: git push --follow-tags"
+	@git push --follow-tags --quiet origin main
+	@echo ">> pushed v$(VERSION) — watching the release CI (builds the wheel/sdist + publishes the GitHub Release)…"
+	@$(MAKE) --no-print-directory release-watch VERSION=$(VERSION)
+
+release-watch: ## VERSION=X.Y.Z: attach to + stream the release CI run for v$(VERSION) to completion
+	@test -n "$(VERSION)" || { echo ">> usage: VERSION=X.Y.Z make release-watch" >&2; exit 1; }
+	@command -v gh >/dev/null || { echo ">> gh CLI not installed (https://cli.github.com)" >&2; exit 1; }
+	@echo ">> waiting for the release run to register (up to 60s)…"
+	@RUN_ID=""; \
+	for i in $$(seq 1 12); do \
+	  RUN_ID=$$(gh run list --workflow=release.yml --branch="v$(VERSION)" --limit=1 \
+	    --json databaseId -q '.[0].databaseId' 2>/dev/null); \
+	  [ -n "$$RUN_ID" ] && break; \
+	  sleep 5; \
+	done; \
+	[ -n "$$RUN_ID" ] || { echo ">> no release run found for v$(VERSION) after 60s (check: gh run list --workflow=release.yml)" >&2; exit 1; }; \
+	echo ">> watching run $$RUN_ID …"; \
+	gh run watch "$$RUN_ID" --exit-status
 
 logs/%: ## inspect a sandbox's VS Code logs: make logs/<name>
 	@python3 -m vsterm.logs $*

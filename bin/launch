@@ -193,10 +193,12 @@ fi
 # focus-follows-mouse: a per-spec opt-in (focus_on_hover) that focuses this window when the mouse
 # is over it. Done externally (VS Code has no such API) via a detached xdotool helper; started
 # BEFORE the exec so it outlives this shell. Graceful: skipped (with a notice) if xdotool is absent.
+HOVER_PID=""   # recorded in the launch sidecar so stop/doctor can reap a leaked helper
 if [ "$("$PY" "$VSTERM/bin/build-specs" --focus-on-hover "$V")" = "true" ]; then
   if command -v xdotool >/dev/null 2>&1; then
     root="$(basename "$ws_rel" .code-workspace)"
     setsid "$VSTERM/bin/focus-on-hover" "$root (Workspace)" >/dev/null 2>&1 </dev/null &
+    HOVER_PID="$!"
     say info "launch: focus-on-hover enabled for '$V'"
   else
     say warn "launch: focus_on_hover set but xdotool not found — skipping (install xdotool)"
@@ -216,6 +218,30 @@ case "$PY" in
 esac
 vsterm_bin="${VSTERM_HOME:-$HOME/.vsterm}/bin"
 case ":$PATH:" in *":$vsterm_bin:"*) ;; *) export PATH="$vsterm_bin:$PATH" ;; esac
+
+# Anchor this instance in its OWN cgroup (a transient systemd --user scope) when the platform allows
+# it, so its whole process subtree — terminals, shells, and any backgrounded/disowned jobs — can be
+# reaped as a unit even after an ungraceful exit (see vsterm/procs.py + `vsterm doctor`). Falls back to
+# today's plain exec (pgroup + the extension's reap-tree) where systemd/cgroup-v2 isn't available.
+# Either way we drop a launch record so stop/doctor can find and reap what's left.
+ANCHOR=pgroup
+PYTHONPATH="$VSTERM" "$PY" -m vsterm.procs can-scope >/dev/null 2>&1 && ANCHOR=scope
+PYTHONPATH="$VSTERM" "$PY" -m vsterm.procs record-launch "$V" \
+  --sandbox "$SANDBOX" --workspace "$WS" --anchor "$ANCHOR" ${HOVER_PID:+--focus-pid "$HOVER_PID"} \
+  >/dev/null 2>&1 || true
+
+if [ "$ANCHOR" = scope ]; then
+  # clear any leftovers from a prior run so the unit name is free (and previous orphans get reaped)
+  systemctl --user stop "vsterm-$V.scope" >/dev/null 2>&1 || true
+  systemctl --user reset-failed "vsterm-$V.scope" >/dev/null 2>&1 || true
+  exec systemd-run --user --scope --quiet --collect --unit="vsterm-$V.scope" \
+    "$CODE" \
+    --user-data-dir="$SANDBOX" \
+    --extensions-dir="$EXTDIR" \
+    "${disable_args[@]}" \
+    "$WS" \
+    "$@"
+fi
 exec "$CODE" \
   --user-data-dir="$SANDBOX" \
   --extensions-dir="$EXTDIR" \
