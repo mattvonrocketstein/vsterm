@@ -12,10 +12,10 @@ like the Makefile's `… && build-specs -q`.
 """
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 from vsterm import paths
 from vsterm.console import console
@@ -63,7 +63,23 @@ def _say(style, msg):
 
 
 def _sandbox(name):
-    return Path.home() / f".vsterm.{name}"
+    return paths.sandbox(name)
+
+
+def _running(name):
+    """Is the spec's sandbox a live instance? (drives smart-thaw's capture + relaunch)."""
+    return paths._sandbox_running(paths.sandbox(name))
+
+
+def _is_persist(name):
+    """True if spec <name> is already thawed (persist) — so smart-thaw re-baselines instead of erroring."""
+    try:
+        from vsterm.config import load_specs
+
+        spec = next((v for v in load_specs(str(ROOT))["specs"] if v["name"] == name), None)
+        return bool(spec and spec.get("persist"))
+    except Exception:
+        return False
 
 
 def _spec_names():
@@ -85,11 +101,28 @@ def c_create(rest):
     return _then_build(_py("create-spec", *rest))
 
 
+def c_edit(rest):
+    """`vsterm edit <name>` — open spec <name>'s definition file in $EDITOR (alias: ed), then
+    rebuild so the edit takes effect. Honors $EDITOR (then $VISUAL, else vi), flags and all."""
+    if not rest:
+        return _say("bad", "usage: vsterm edit <name>") or 2
+    from vsterm.config import find_spec_file
+
+    path = find_spec_file(str(ROOT), rest[0])
+    if not path:
+        return _say("bad", f"vsterm edit: no spec '{rest[0]}' (see: vsterm list)") or 2
+    editor = os.environ.get("EDITOR") or os.environ.get("VISUAL") or "vi"
+    # via the shell so $EDITOR can carry flags (e.g. "code -w", "emacsclient -t"); inherits the tty
+    rc = subprocess.call(f"{editor} {shlex.quote(str(path))}", shell=True)
+    return _then_build(rc)  # regenerate the workspace from the (possibly) edited spec
+
+
 def c_launch(rest):
     if not rest:
         return _say("bad", "usage: vsterm launch <name> [args…]") or 2
     if _build_q() != 0:
         return 1
+    paths.write_cli_shims(PY)  # stable `vsterm` on ~/.vsterm/bin for the terminals (no venv needed)
     return _sh("launch", *rest)
 
 
@@ -118,8 +151,97 @@ def c_recreate(rest):
     return c_launch(rest)  # rebuilds + launches (forwards any extra args)
 
 
+def c_snap(rest):
+    """`vsterm snap <src> [dest] [--no-launch] [--force]` — capture <src>'s CURRENT live layout into a
+    frozen recipe: refresh it in place, or fork to a new <dest>. A running <src> is soft-stopped first
+    to flush its on-screen layout (the capture's pre-ritual); afterward the result (the new <dest>, or
+    <src> for an in-place refresh) is launched so you land back in a window — unless --no-launch.
+    --force captures the on-disk layout without stopping <src>."""
+    no_launch = "--no-launch" in rest
+    pos = [a for a in rest if not a.startswith("-")]
+    if not pos:
+        return _say("bad", "usage: vsterm snap <src> [dest] [--no-launch] [--force]") or 2
+    src, dest = pos[0], (pos[1] if len(pos) > 1 else None)
+    result, live = (dest or src), _running(src)  # `live` = we're capturing an open window
+
+    rc = _then_build(_py("spec-op", "snap", *[a for a in rest if a != "--no-launch"]))
+    if rc != 0:
+        return rc
+    if live and not no_launch:
+        return _sh("launch", result)  # land back in a window: relaunch <src>, or open the new <dest>
+    return 0
+
+
+def c_thaw(rest):
+    """`vsterm thaw <src> [dest] [--no-capture] [--no-launch]` — frozen -> thawed (persist).
+
+    For a LIVE, in-place thaw this does the whole dance so the on-screen arrangement just sticks:
+    snap (capture the current window layout — soft-stops it) -> flip persist -> relaunch. So you
+    end up back in the same window, now persisting, with no manual restart. Opt-outs:
+      --no-capture  keep the stored recipe and don't disturb the running window (pure persist flip)
+      --no-launch   capture + flip persist, but leave the relaunch to you
+    A stopped spec or a new <dest> just flips persist (nothing live to capture; mirrors `make thaw/`)."""
+    no_capture = "--no-capture" in rest
+    no_launch = "--no-launch" in rest
+    pos = [a for a in rest if not a.startswith("-")]
+    if not pos:
+        return _say("bad", "usage: vsterm thaw <src> [dest] [--no-capture] [--no-launch]") or 2
+    src, dest = pos[0], (pos[1] if len(pos) > 1 else None)
+    in_place = dest in (None, src)
+    live = in_place and not no_capture and _running(src)
+
+    # Capture the current arrangement first, so persist keeps what's on screen. NOTE: snap rewrites
+    # the spec as a FROZEN captured recipe (ops.frozen_entry drops persist), so we must (re)assert
+    # persist AFTER it — checking the on-disk state below rather than the pre-snap state.
+    if live and _py("spec-op", "snap", src) != 0:
+        _say("warn", f"thaw: couldn't capture '{src}'s live layout — keeping its existing recipe")
+
+    if in_place and _is_persist(src):
+        # already thawed and nothing changed it (snap didn't run, or failed) -> just rebuild
+        if not live:
+            return _say("warn", f"thaw: '{src}' is already thawed") or 0
+        if _build_q() != 0:
+            return 1
+    else:
+        rc = _then_build(_py("spec-op", "thaw", *pos))  # frozen -> persist (in place or to <dest>) + rebuild
+        if rc != 0:
+            return rc
+
+    if live and not no_launch:
+        return _sh("launch", src)  # snap stopped it; relaunch -> back up, now persisting current layout
+    return 0
+
+
 def c_stop(rest):
-    return _sh("stop", *rest)
+    rc = _sh("stop", *rest)
+    _pc_down_after_stop(rest)  # hybrid: down each stopped spec's process-compose project (if unshared)
+    return rc
+
+
+def _pc_down_after_stop(rest):
+    """After a window is stopped, `pc down` its project — unless another RUNNING spec still uses it.
+    A managed process-compose server survives Reload (decoupled); `vsterm stop` is what tears it down."""
+    try:
+        from vsterm import pc
+        from vsterm.config import load_specs, expand_cwd
+
+        specs = {v["name"]: v for v in load_specs(str(ROOT))["specs"]}
+        pos = [a for a in rest if not a.startswith("-")]
+        stopped = pos or list(specs)  # `vsterm stop` with no name stops everything
+        running_specs = {n for n, _ in paths.sandboxes() if n in specs and _running(n)}
+
+        def proj(name):
+            return pc.project_dir(expand_cwd(specs[name].get("cwd", ""))) if name in specs else None
+
+        for name in stopped:
+            p = proj(name)
+            if not p or not pc.running(p):
+                continue
+            if any(n != name and proj(n) == p for n in running_specs):  # still in use -> leave it up
+                continue
+            pc.down(p)
+    except Exception:
+        pass  # best-effort: never let pc cleanup break `stop`
 
 
 def c_clean(rest):
@@ -128,10 +250,7 @@ def c_clean(rest):
         return _sh("clean", _sandbox(pos[0]))
     names = set(_spec_names())  # all sandboxes, warning about orphans (mirrors `make clean`)
     rc = 0
-    for d in sorted(Path.home().glob(".vsterm.*")):
-        if not d.is_dir():
-            continue
-        name = d.name[len(".vsterm.") :]
+    for name, d in paths.sandboxes():
         if name not in names:
             _say("warn", f"clean: orphan sandbox '{d}' — no spec '{name}' (remove: vsterm destroy {name})")
         rc = _sh("clean", d) or rc
@@ -176,6 +295,13 @@ def c_version(rest):
     return version_mod.main(rest)
 
 
+def c_doctor(rest):
+    """`vsterm doctor [--fix]` — check for problems; --fix applies the safe local repairs."""
+    from vsterm import doctor
+
+    return doctor.main(rest)
+
+
 def c_logs(rest):
     if not rest:
         return _say("bad", "usage: vsterm logs <name>") or 2
@@ -183,9 +309,10 @@ def c_logs(rest):
 
 
 def c_screenshot(rest):
-    if not rest:
-        return _say("bad", "usage: vsterm screenshot <name>") or 2
-    return _sh("screenshot", *rest)
+    """`vsterm screenshot <name> [outfile]` (alias: cap) — capture a running spec's window to a PNG."""
+    from vsterm import screenshot
+
+    return screenshot.main(rest)
 
 
 def c_signal(rest):
@@ -249,6 +376,13 @@ def c_extensions(rest):
     return ext_mod.main(rest or ["install"])
 
 
+def c_pc(rest):
+    """`vsterm pc {up|attach|down|list|status} [dir]` — manage a project's process-compose stack."""
+    from vsterm import pc
+
+    return pc.main(rest)
+
+
 def c_build(rest):
     return _py("build-specs", *rest)
 
@@ -263,9 +397,10 @@ def c_make(rest):
 GROUPS = [
     ("spec ops (edit the definition)", [
         ("create", "<name> [--cwd DIR] [--terms N]", "scaffold a new spec, then build", c_create),
+        ("edit", "<name>", "open the spec's definition in $EDITOR (alias: ed)", c_edit),
         ("copy", "<src> [dest]", "duplicate a spec definition (no capture)", _spec_op("copy")),
         ("move", "<src> <dest>", "rename a spec (alias: rename)", _spec_op("move")),
-        ("thaw", "<src> [dest]", "frozen -> thawed (persist)", _spec_op("thaw")),
+        ("thaw", "<src> [dest] [--no-capture|--no-launch]", "frozen -> thawed; live: snap+persist+relaunch", c_thaw),
         ("remove", "<name>", "delete a spec definition (alias: rm)", _spec_op("remove")),
     ]),
     ("sandbox ops (manage the instance)", [
@@ -275,10 +410,10 @@ GROUPS = [
         ("reseed", "<name>", "rebuild layout from recipe on next launch", c_reseed),
     ]),
     ("bridge ops (cross spec <-> sandbox)", [
-        ("launch", "<name> [args…]", "spec -> sandbox: bootstrap + run (alias: run)", c_launch),
-        ("restart", "<name> [args…]", "stop the spec's instance, then launch it again", c_restart),
+        ("launch", "<name> [args…]", "spec -> sandbox: bootstrap + run (alias: run, start)", c_launch),
+        ("restart", "<name> [args…]", "stop the spec's instance, then launch it again (alias: relaunch)", c_restart),
         ("recreate", "<name> [args…]", "rm the spec, re-copy from base, then launch", c_recreate),
-        ("snap", "<src> [dest] [--force]", "sandbox -> spec: capture live layout -> frozen", _spec_op("snap")),
+        ("snap", "<src> [dest] [--no-launch] [--force]", "capture live layout -> frozen; launches the result", c_snap),
         ("freeze", "<src> [dest] [--force]", "sandbox -> spec: thawed -> frozen transition", _spec_op("freeze")),
     ]),
     ("signals", [
@@ -289,8 +424,9 @@ GROUPS = [
         ("list", "", "list known specs (table) (alias: ls)", c_list),
         ("stat", "[name]", "status summary (all if no name)", c_stat),
         ("version", "[name] [--json]", "version + diagnostics (default: base; --json for JSON; alias: info)", c_version),
+        ("doctor", "[--fix]", "check for problems; --fix repairs the fixable ones", c_doctor),
         ("logs", "<name>", "inspect a sandbox's VS Code logs", c_logs),
-        ("screenshot", "<name>", "capture window -> scratch/<name>.png", c_screenshot),
+        ("screenshot", "<name> [outfile]", "capture window -> PNG (alias: cap)", c_screenshot),
     ]),
     ("setup (shared tooling under ~/.vsterm)", [
         ("bootstrap", "[step…] [--prompt]", "set up shared tooling under ~/.vsterm (was `make init`)", c_bootstrap),
@@ -298,14 +434,21 @@ GROUPS = [
     ]),
     ("maintenance", [
         ("build", "", "(re)generate workspaces from specs/*.json", c_build),
+        ("pc", "{up|attach|down|list|status} [dir]", "process-compose stack for a project (~/.vsterm-managed)", c_pc),
         ("make", "<target…>", "run any Makefile target directly", c_make),
     ]),
 ]
 
-ALIASES = {"rename": "move", "rm": "remove", "run": "launch", "ls": "list", "info": "version"}
+ALIASES = {"rename": "move", "rm": "remove", "run": "launch", "start": "launch", "ls": "list",
+           "info": "version", "ed": "edit", "cap": "screenshot", "relaunch": "restart"}
 
 # flat name -> (syntax, desc, handler)
 REGISTRY = {name: (syn, desc, fn) for _, rows in GROUPS for (name, syn, desc, fn) in rows}
+
+# Names a spec may NOT take: every subcommand + alias (and `help`). Since `vsterm <name>` launches a
+# spec, a spec named like a command would be shadowed by the command and never launch via the
+# shortcut — so spec creation rejects these (see bin/create-spec, bin/spec-op).
+RESERVED_NAMES = frozenset(REGISTRY) | frozenset(ALIASES) | {"help"}
 
 
 def _row(name, syn, desc):
@@ -354,6 +497,9 @@ def main(argv=None):
     cmd = ALIASES.get(argv[0], argv[0])
     entry = REGISTRY.get(cmd)
     if entry is None:
+        # `vsterm <spec>` shortcut -> launch it (mirrors `make <name>`), so a spec name isn't an error
+        if argv[0] in set(_spec_names()):
+            return c_launch(argv) or 0  # forwards the name + any extra code args
         _say("bad", f"vsterm: unknown command '{argv[0]}' — try: vsterm help")
         return 2
     rest = argv[1:]

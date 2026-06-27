@@ -15,6 +15,27 @@ def test_home_override_and_children(monkeypatch, tmp_path):
     assert paths.home() == tmp_path / "vt"
     assert paths.extensions_dir() == tmp_path / "vt" / "extensions"
     assert paths.cli_udd() == tmp_path / "vt" / ".cli-udd"
+    assert paths.bin_dir() == tmp_path / "vt" / "bin"
+
+
+def test_write_cli_shims_is_executable_and_execs_the_given_python(monkeypatch, tmp_path):
+    monkeypatch.setenv("VSTERM_HOME", str(tmp_path / "vt"))
+    d = paths.write_cli_shims(python="/opt/py/bin/python")
+    assert d == tmp_path / "vt" / "bin"
+    shim = d / "vsterm"
+    assert os.access(shim, os.X_OK)                                  # marked executable
+    body = shim.read_text()
+    assert body.startswith("#!/usr/bin/env bash")
+    assert 'exec "/opt/py/bin/python" -m vsterm "$@"' in body        # absolute interp, no venv activation
+    assert "-m vsterm.logs" in (d / "vsterm-logs").read_text()
+
+
+def test_write_cli_shims_is_idempotent(monkeypatch, tmp_path):
+    monkeypatch.setenv("VSTERM_HOME", str(tmp_path / "vt"))
+    paths.write_cli_shims(python="/usr/bin/python3")
+    before = (paths.bin_dir() / "vsterm").stat().st_mtime_ns
+    paths.write_cli_shims(python="/usr/bin/python3")                 # identical content -> no rewrite
+    assert (paths.bin_dir() / "vsterm").stat().st_mtime_ns == before
 
 
 def test_repo_root_points_at_the_checkout():
@@ -94,3 +115,51 @@ def test_bootstrapped_true_when_managed_code_present(monkeypatch, tmp_path):
     (tmp_path / "tree" / "vendor" / "code").mkdir(parents=True)
     monkeypatch.setattr(paths, "repo_root", lambda: tmp_path / "tree")
     assert paths.bootstrapped() is True  # pre-existing managed VS Code -> no nag
+
+
+# --- per-spec sandbox path: ~/.vsterm/sandboxes/<name>, with legacy ~/.vsterm.<name> fallback ----
+
+def test_sandbox_new_location_honors_vsterm_home(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("VSTERM_HOME", str(tmp_path / "vt"))
+    assert paths.sandbox("qa") == tmp_path / "vt" / "sandboxes" / "qa"  # fresh -> new location
+
+
+def test_sandbox_falls_back_to_legacy_until_migrated(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("VSTERM_HOME", raising=False)
+    legacy = tmp_path / ".vsterm.qa"
+    legacy.mkdir()
+    assert paths.sandbox("qa") == legacy  # legacy exists, new doesn't -> fall back
+    (tmp_path / ".vsterm" / "sandboxes" / "qa").mkdir(parents=True)
+    assert paths.sandbox("qa") == tmp_path / ".vsterm" / "sandboxes" / "qa"  # new wins once present
+
+
+def test_sandboxes_unions_new_and_legacy(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("VSTERM_HOME", raising=False)
+    (tmp_path / ".vsterm" / "sandboxes" / "glyph").mkdir(parents=True)
+    (tmp_path / ".vsterm.qa").mkdir()
+    (tmp_path / ".vsterm.afile").write_text("x")  # a file, not a sandbox dir — excluded
+    got = dict(paths.sandboxes())
+    assert set(got) == {"glyph", "qa"}
+    assert got["glyph"] == tmp_path / ".vsterm" / "sandboxes" / "glyph"
+    assert got["qa"] == tmp_path / ".vsterm.qa"
+
+
+def test_migrate_moves_stopped_skips_running_and_reseeds(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("VSTERM_HOME", raising=False)
+    stopped = tmp_path / ".vsterm.work"
+    stopped.mkdir()
+    (stopped / ".vsterm-seeded").write_text("")  # persist marker — must be dropped on move
+    running = tmp_path / ".vsterm.live"
+    running.mkdir()
+    (running / "code.lock").write_text(str(os.getpid()))  # a live pid -> "running"
+
+    moved, skipped = paths.migrate_sandboxes()
+    assert moved == ["work"] and skipped == ["live"]
+    new = tmp_path / ".vsterm" / "sandboxes" / "work"
+    assert new.is_dir() and not (new / ".vsterm-seeded").exists()  # moved + re-seeded
+    assert not stopped.exists()   # legacy moved away
+    assert running.is_dir()       # running one left in place

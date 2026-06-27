@@ -38,7 +38,7 @@
 }
 .terminal:not(.focus) {
     border-color: transparent;
-    opacity: 0.5;
+    opacity: 0.65; /* dim-on-inactive: slightly brighter than the old 0.5 */
 }
 
 /* --- per-editor-group tab bar color ---------------------------------------
@@ -113,4 +113,43 @@
 .monaco-workbench .editor-group-container.active > .title .tabs-container > .tab.active {
     box-shadow: inset 0 2px 0 0 var(--vscode-charts-blue, var(--nord8)) !important;
     background-color: color-mix(in srgb, var(--vscode-charts-blue, var(--nord8)) 28%, transparent) !important;
+}
+
+/* --- editor-group resize handles (sashes): a wider, visible grab target --------------------
+   VS Code's resize sash defaults to --vscode-sash-size: 4px and only shows a line on hover, so the
+   seam between editor groups is fiddly to grab. We widen the hit area to 10px; since VS Code lays
+   each sash out CENTERED for the 4px size, a negative margin = -(width-4)/2 = -3px keeps the wider
+   sash centered on the boundary. A faint 2px seam down its center makes the boundary easy to find
+   at rest (VS Code still brightens its own line on hover, drawn over this). Scoped to .part.editor
+   so only editor-group splits change — sidebar/panel sashes keep VS Code's defaults. */
+.part.editor .monaco-sash.vertical {
+    width: 10px;
+    margin-left: -3px;
+    background: linear-gradient(to right, transparent calc(50% - 1px),
+        color-mix(in srgb, var(--vscode-charts-blue, var(--nord3)) 40%, transparent) calc(50% - 1px) calc(50% + 1px),
+        transparent calc(50% + 1px));
+}
+.part.editor .monaco-sash.horizontal {
+    height: 10px;
+    margin-top: -3px;
+    background: linear-gradient(to bottom, transparent calc(50% - 1px),
+        color-mix(in srgb, var(--vscode-charts-blue, var(--nord3)) 40%, transparent) calc(50% - 1px) calc(50% + 1px),
+        transparent calc(50% + 1px));
+}
+
+/* --- larger / bolder editor-group tab titles -------------------------------
+   The tab label is the .tab-label anchor wrapping a .monaco-icon-label; bumping
+   font-size there cascades to the .label-name text. Scoped under the editor
+   group title bar so terminal-view tabs and the title bar are untouched. */
+.monaco-workbench .editor-group-container > .title .tabs-container > .tab .tab-label {
+    font-size: 1.15em;
+    font-weight: 600;
+}
+
+/* --- larger / bolder main window title-bar text ----------------------------
+   .window-title is the centered title string in the custom title bar
+   (window.titleBarStyle: "custom"). */
+.monaco-workbench .part.titlebar .window-title {
+    font-size: 1.15em;
+    font-weight: 600;
 }

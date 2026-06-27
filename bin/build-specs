@@ -19,6 +19,7 @@ import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)  # import the in-repo package without requiring an install
+from vsterm import paths  # noqa: E402
 from vsterm.config import load_specs, expand_cwd  # noqa: E402
 from vsterm.layout import workspace_obj, label  # noqa: E402
 
@@ -95,7 +96,7 @@ def main():
                     return  # backend default — nothing to write
                 from vsterm.prompt import config_ext, config_text
                 backend = p["backend"]
-                dest = expand_cwd(f"$HOME/.vsterm.{name}/prompt.{config_ext(backend)}")
+                dest = str(paths.sandbox(name) / f"prompt.{config_ext(backend)}")
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with open(dest, "w") as f:
                     f.write(config_text(backend, p["config"]))

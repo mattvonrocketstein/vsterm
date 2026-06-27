@@ -38,6 +38,12 @@ def main():
         _say("bad", f"create: invalid spec name '{args.name}' (use [A-Za-z0-9._-])")
         sys.exit(1)
 
+    from vsterm.cli import RESERVED_NAMES  # the new name must not shadow a vsterm subcommand
+    if args.name in RESERVED_NAMES:
+        _say("bad", f"create: '{args.name}' is a reserved vsterm command — pick another name "
+                    f"(else `vsterm {args.name}` runs the command, not the spec)")
+        sys.exit(1)
+
     existing = {v.get("name") for v in load_specs(HERE)["specs"]}
     if args.name in existing or os.path.exists(spec_path(HERE, args.name)):
         _say("bad", f"create: spec '{args.name}' already exists — remove it first (make remove/{args.name})")

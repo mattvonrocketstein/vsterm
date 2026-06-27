@@ -46,10 +46,10 @@
         "vsterm.conventions": {
           "type": "object",
           "default": {
-            "automation": ["process-compose --no-server up"],
+            "automation": ["vsterm pc up"],
             "robot": ["claude"]
           },
-          "markdownDescription": "Global, zero-config tab conventions: map of terminal tab name (matched case-insensitively) → array of shell commands run in that tab whenever it appears. Applies to every spec. Defaults: an `automation` tab starts the process-compose stack; a `robot` tab launches `claude`. Override per-workspace to change or extend."
+          "markdownDescription": "Global, zero-config tab conventions: map of terminal tab name (matched case-insensitively) → array of shell commands run in that tab whenever it appears. Applies to every spec. Defaults: an `automation` tab brings up the project's `process-compose.yaml` stack via vsterm's managed server (`vsterm pc up` — keyed by cwd, survives reloads, torn down cleanly on stop); a `robot` tab launches `claude`. Override per-workspace to change or extend."
         },
         "vsterm.automation": {
           "type": "object",

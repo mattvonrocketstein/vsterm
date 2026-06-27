@@ -37,8 +37,8 @@ def test_conventions_are_config_driven():
     # global tab conventions live in package.json defaults (not hardcoded in extension.js)
     pkg = json.load(open(os.path.join(EXT, "package.json")))
     conv = pkg["contributes"]["configuration"]["properties"]["vsterm.conventions"]["default"]
-    # an "automation" tab starts the process-compose stack; a "robot" tab launches claude
-    assert conv["automation"] == ["process-compose --no-server up"]
+    # an "automation" tab brings up the project's process-compose stack; a "robot" tab launches claude
+    assert conv["automation"] == ["vsterm pc up"]
     assert conv["robot"] == ["claude"]
     # the extension reads the conventions map and fires it on tab appearance
     src = open(os.path.join(EXT, "extension.js")).read()
@@ -46,12 +46,15 @@ def test_conventions_are_config_driven():
     assert "conventionWatchers" in src and "watchTerminalAppearance" in src
 
 
-def test_compose_uses_no_server():
-    # --no-server => no TCP 8080 to collide on across concurrent specs
+def test_compose_defers_to_managed_pc_server():
+    # process-compose is now owned by `vsterm pc` (a per-project, detached UDS server) — the
+    # convention just delegates, so there's no raw `process-compose`/--no-server/--port in it.
     pkg = json.load(open(os.path.join(EXT, "package.json")))
     conv = pkg["contributes"]["configuration"]["properties"]["vsterm.conventions"]["default"]
-    assert any("--no-server" in c for c in conv["automation"])
-    # the unix-socket experiment was rolled back
+    assert conv["automation"] == ["vsterm pc up"]
+    assert not any("process-compose" in c or "--no-server" in c or "--port" in c
+                   for c in conv["automation"])
+    # the extension stays transport-agnostic; the socket lives in vsterm.pc, not the JS
     src = open(os.path.join(EXT, "extension.js")).read()
     assert "PC_SOCKET_PATH" not in src and "composeSocketPath" not in src
 

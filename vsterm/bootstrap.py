@@ -2,9 +2,9 @@
 state under ~/.vsterm. Idempotent; best-effort per step (warn + continue, like the Makefile).
 
 Steps: process-compose, code (managed VS Code), font (Nerd Font), extensions. Prompt backends are
-opt-in (--prompt / the `prompt` step). The simple downloads (process-compose, Nerd Font) are pure
-Python (urllib + tar/zip — no curl/unzip dependency); the heavy, repo-coupled installers (managed
-VS Code + prompt backends) are still bin/* scripts, invoked here, to be ported in a later step.
+opt-in (--prompt / the `prompt` step). All downloads are now pure Python (urllib + tar/zip — no
+curl/unzip dependency): the simple ones live here; the heavier, repo-coupled installers live in
+vsterm.managed_code (download + workbench patch) and vsterm.managed_prompt (starship/oh-my-posh).
 """
 import os
 import platform
@@ -20,7 +20,7 @@ from pathlib import Path
 from vsterm import paths
 from vsterm.console import console
 
-DEFAULT_STEPS = ["process-compose", "code", "font", "extensions"]
+DEFAULT_STEPS = ["sandboxes", "shims", "process-compose", "code", "font", "extensions"]
 
 
 def _say(style, msg):
@@ -130,21 +130,17 @@ def nerd_font():
 
 
 def managed_code():
-    """Download + patch the managed VS Code (still the bin script — deferred port)."""
-    script = paths.repo_root() / "bin" / "managed-code"
-    if not script.exists():
-        _say("warn", "bootstrap: bin/managed-code not found — skipping managed VS Code")
-        return 0
-    return subprocess.call([str(script), "setup"])
+    """Download + patch the managed VS Code (vsterm.managed_code: curl-free urllib + testable patch)."""
+    from vsterm import managed_code as mc
+
+    return mc.main(["setup"])
 
 
 def managed_prompt():
-    """Download the managed prompt backends (starship + oh-my-posh) — still the bin script."""
-    script = paths.repo_root() / "bin" / "managed-prompt"
-    if not script.exists():
-        _say("warn", "bootstrap: bin/managed-prompt not found — skipping prompt backends")
-        return 0
-    return subprocess.call([str(script), "setup"])
+    """Download the managed prompt backends (starship + oh-my-posh) via vsterm.managed_prompt."""
+    from vsterm import managed_prompt as mp
+
+    return mp.main(["setup"])
 
 
 def extensions():
@@ -154,7 +150,30 @@ def extensions():
     return ext_mod.install()
 
 
+def sandboxes():
+    """Consolidate legacy ~/.vsterm.<name> sandboxes into ~/.vsterm/sandboxes/ (stopped ones only)."""
+    moved, skipped = paths.migrate_sandboxes()
+    if moved:
+        _say("good", f">> consolidated {len(moved)} sandbox(es) into {paths.home() / 'sandboxes'}: "
+                     f"{', '.join(moved)} (persist specs re-seed on next launch)")
+    if skipped:
+        _say("warn", f">> left {len(skipped)} running sandbox(es) in place — stop them to migrate: "
+                     f"{', '.join(skipped)}")
+    if not (moved or skipped):
+        _say("info", ">> sandboxes: nothing to consolidate")
+    return 0
+
+
+def cli_shims():
+    """Write the stable `vsterm`/`vsterm-logs` shims into ~/.vsterm/bin (on spec terminals' PATH)."""
+    d = paths.write_cli_shims()
+    _say("good", f">> cli shims in {d} (vsterm, vsterm-logs)")
+    return 0
+
+
 STEP_FUNCS = {
+    "sandboxes": sandboxes,
+    "shims": cli_shims,
     "process-compose": process_compose,
     "code": managed_code,
     "font": nerd_font,

@@ -1,0 +1,252 @@
+"""`vsterm doctor` — health checks for a vsterm install.
+
+Reports problems (parse errors, name collisions, orphan/legacy sandboxes, missing tooling, …).
+`--fix` opts into the proposed repairs for the checks that have a SAFE, LOCAL auto-fix (rebuild
+workspaces, migrate legacy sandboxes); destructive or network repairs (deleting a sandbox, fetching
+the managed VS Code) are only ever *suggested*, never applied automatically.
+"""
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from vsterm import paths
+from vsterm.console import console
+
+OK, WARN, ERROR = "ok", "warn", "error"
+_ICON = {OK: ("✓", "good"), WARN: ("!", "warn"), ERROR: ("✗", "bad")}
+
+
+class Finding:
+    """One health-check result. `fix` (if set) is a no-arg callable returning (ok, note) and is run
+    only under --fix; `advice` is a plain suggestion shown when there's no auto-fix."""
+
+    def __init__(self, level, msg, detail="", advice="", fix=None, fix_label=""):
+        self.level, self.msg, self.detail = level, msg, detail
+        self.advice, self.fix, self.fix_label = advice, fix, fix_label
+
+
+def _rel(p):
+    try:
+        return os.path.relpath(p, paths.repo_root())
+    except Exception:
+        return str(p)
+
+
+def _load_specs():
+    """(specs, bad): parsed (obj, path) pairs, and (path, error) for files that won't parse."""
+    from vsterm import config
+
+    here = str(paths.repo_root())
+    specs, bad = [], []
+    for f in config.spec_files(here):
+        try:
+            obj = config.load(f)
+        except Exception as e:
+            bad.append((f, e))
+            continue
+        if isinstance(obj, dict) and obj.get("name"):
+            specs.append((obj, f))
+        else:
+            bad.append((f, "no \"name\" field"))
+    return specs, bad
+
+
+# --- individual checks (each returns a list[Finding]) ------------------------------------
+def _check_managed_code():
+    root = paths.repo_root()
+    mc = root / "bin" / "managed-code"
+    path = None
+    if mc.exists():
+        try:
+            r = subprocess.run([str(mc), "path"], capture_output=True, text=True, timeout=10)
+            path = (r.stdout or "").strip() or None
+        except Exception:
+            path = None
+    if path and os.path.exists(path):
+        return [Finding(OK, f"managed VS Code set up ({path})")]
+    if shutil.which("code"):
+        return [Finding(WARN, "managed VS Code not set up — launches use system `code` (no custom CSS)",
+                        advice="run `vsterm bootstrap` for the managed setup")]
+    return [Finding(ERROR, "no VS Code: nothing on PATH and no managed copy",
+                    advice="install `code`, then run `vsterm bootstrap`")]
+
+
+def _check_specs(specs, bad):
+    out = []
+    for f, e in bad:
+        out.append(Finding(ERROR, f"spec won't parse: {_rel(f)}", detail=str(e),
+                           advice="fix the JSON5 (comments + trailing commas OK) or remove the file"))
+    if not bad:
+        out.append(Finding(OK, f"{len(specs)} spec file(s) parse cleanly"))
+    by_name = {}
+    for obj, f in specs:
+        by_name.setdefault(obj["name"], []).append(f)
+    for n, fs in by_name.items():
+        if len(fs) > 1:
+            out.append(Finding(ERROR, f"duplicate spec name '{n}' ({len(fs)} files)",
+                               detail=", ".join(_rel(x) for x in fs),
+                               advice="one name per spec — rename or remove the duplicates"))
+    from vsterm.cli import RESERVED_NAMES
+
+    for obj, f in specs:
+        if obj["name"] in RESERVED_NAMES:
+            out.append(Finding(ERROR, f"spec '{obj['name']}' shadows a vsterm command", detail=_rel(f),
+                               advice=f"rename it (else `vsterm {obj['name']}` runs the command)"))
+    return out
+
+
+def _check_workspaces(specs):
+    root = paths.repo_root()
+    missing = [obj["name"] for obj, _ in specs if obj.get("out") and not (root / obj["out"]).exists()]
+    if not missing:
+        return [Finding(OK, "every spec has a generated workspace")]
+
+    def fix():
+        rc = subprocess.call([sys.executable, str(root / "bin" / "build-specs"), "-q"],
+                             cwd=str(root), env={**os.environ, "PYTHONPATH": str(root)})
+        return rc == 0, "regenerated workspaces"
+
+    return [Finding(WARN, f"{len(missing)} spec(s) have no generated workspace: {', '.join(missing)}",
+                    fix=fix, fix_label="vsterm build")]
+
+
+def _check_orphan_sandboxes(names):
+    orphans = [n for n, _ in paths.sandboxes() if n not in names]
+    if not orphans:
+        return [Finding(OK, "no orphan sandboxes")]
+    return [Finding(WARN, f"{len(orphans)} orphan sandbox(es) with no matching spec: {', '.join(orphans)}",
+                    advice="remove with `vsterm destroy <name>` (not auto-deleted — may hold layout/state)")]
+
+
+def _check_legacy_sandboxes():
+    legacy = [d for d in Path.home().glob(".vsterm.*") if d.is_dir()]
+    if not legacy:
+        return [Finding(OK, "no legacy ~/.vsterm.* sandboxes")]
+
+    def fix():
+        moved, skipped = paths.migrate_sandboxes()
+        note = f"migrated {len(moved)}" + (f"; {len(skipped)} left running: {', '.join(skipped)}" if skipped else "")
+        return not skipped, note
+
+    return [Finding(WARN, f"{len(legacy)} legacy sandbox(es) not under ~/.vsterm/sandboxes/ "
+                    f"({', '.join(d.name for d in legacy)})",
+                    fix=fix, fix_label="migrate the stopped ones (== vsterm bootstrap sandboxes)")]
+
+
+def _check_optional_tools(specs):
+    if shutil.which("xdotool"):
+        return [Finding(OK, "xdotool present (window raise / focus-follows-mouse / screenshots)")]
+    needs = any(obj.get("focus_on_hover") for obj, _ in specs)
+    return [Finding(WARN, "xdotool missing — window raise, focus-follows-mouse, and screenshots are off"
+                    + (" (a spec uses focus_on_hover)" if needs else " — optional"),
+                    advice="install xdotool" if needs else "")]
+
+
+def _check_pc_servers():
+    from vsterm import pc
+
+    pcd = paths.pc_dir()
+    if not pcd.is_dir():
+        return [Finding(OK, "no managed process-compose servers")]
+    import json as _json
+
+    stale, live = [], 0
+    for sc in sorted(pcd.glob("*.json")):
+        try:
+            d = _json.loads(sc.read_text()).get("dir")
+        except Exception:
+            d = None
+        if d and os.path.isdir(d) and pc.running(d):
+            live += 1
+        else:
+            stale.append(sc.stem)  # dead server, or its project dir vanished
+    if not stale:
+        return [Finding(OK, f"{live} process-compose server(s), all live" if live
+                        else "no managed process-compose servers")]
+
+    def fix():
+        for k in stale:
+            for ext in (".json", ".sock", ".log"):
+                try:
+                    os.remove(pcd / f"{k}{ext}")
+                except OSError:
+                    pass
+        return True, f"cleared {len(stale)} stale server record(s)"
+
+    return [Finding(WARN, f"{len(stale)} stale process-compose server record(s) (no live server)",
+                    fix=fix, fix_label="remove the dead sockets/sidecars")]
+
+
+_CHECKS = (_check_managed_code, _check_specs, _check_workspaces,
+           _check_orphan_sandboxes, _check_legacy_sandboxes, _check_pc_servers, _check_optional_tools)
+
+
+def collect():
+    """Run every check; return a flat list[Finding] (no repairs applied)."""
+    specs, bad = _load_specs()
+    names = {obj["name"] for obj, _ in specs}
+    args = {_check_specs: (specs, bad), _check_workspaces: (specs,),
+            _check_orphan_sandboxes: (names,), _check_optional_tools: (specs,)}
+    out = []
+    for check in _CHECKS:
+        try:
+            out += check(*args.get(check, ()))
+        except Exception as e:  # a broken check must not take down the whole report
+            out.append(Finding(ERROR, f"check {check.__name__} errored", detail=str(e)))
+    return out
+
+
+def _p(msg, style):
+    console.print(msg, style=style, markup=False, highlight=False)
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    do_fix = "--fix" in argv
+    console.print("[bold]vsterm doctor[/]")
+    findings = collect()
+    errors = warns = fixed = 0
+    fixable = 0
+    for f in findings:
+        icon, style = _ICON[f.level]
+        _p(f"  {icon} {f.msg}", style)
+        if f.detail:
+            _p(f"      {f.detail}", "muted")
+        if f.level == ERROR:
+            errors += 1
+        elif f.level == WARN:
+            warns += 1
+        if f.fix:
+            fixable += 1
+            if do_fix:
+                try:
+                    ok, note = f.fix()
+                except Exception as e:
+                    ok, note = False, f"fix errored: {e}"
+                _p(f"      → {'fixed' if ok else 'fix incomplete'}: {note}", "good" if ok else "warn")
+                if ok:
+                    fixed += 1
+                    if f.level == ERROR:
+                        errors -= 1
+                    elif f.level == WARN:
+                        warns -= 1
+            else:
+                _p(f"      → fixable: {f.fix_label}", "info")
+        elif f.advice:
+            _p(f"      → {f.advice}", "info")
+
+    if errors == 0 and warns == 0:
+        _p("\ndoctor: all healthy", "good")
+    elif do_fix:
+        _p(f"\ndoctor: fixed {fixed}; {errors} error(s), {warns} warning(s) remaining",
+           "bad" if errors else "warn")
+    else:
+        tail = f"; {fixable} fixable — re-run with --fix" if fixable else ""
+        _p(f"\ndoctor: {errors} error(s), {warns} warning(s){tail}", "bad" if errors else "warn")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

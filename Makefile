@@ -62,16 +62,16 @@ process-compose: ## install process-compose (per-project process manager) if mis
 	@$(PY) -m vsterm.cli bootstrap process-compose
 
 test: $(STAMP) ## run the smoke-test suite
-	@$(VENV)/bin/pytest
+	@$(PY) -m pytest
 
 tox: $(STAMP) ## run tests via tox (isolated build)
-	@$(VENV)/bin/tox
+	@$(PY) -m tox
 
-release: $(STAMP) ## VERSION=X.Y.Z make release — bump vsterm/__init__.py, test, commit, tag v$(VERSION), build wheel
+release: $(STAMP) ## VERSION=X.Y.Z make release — test, bump vsterm/__init__.py, commit, tag v$(VERSION), build wheel
 	@test -n "$(VERSION)" || { echo ">> usage: VERSION=X.Y.Z make release" >&2; exit 1; }
 	@git diff --quiet && git diff --cached --quiet || { echo ">> working tree not clean — commit or stash first" >&2; exit 1; }
-	@$(PY) -m vsterm.release "$(VERSION)"
 	@$(MAKE) --no-print-directory test
+	@$(PY) -m vsterm.release "$(VERSION)"
 	@git add vsterm/__init__.py && git commit -q -m "release: v$(VERSION)" && git tag -a "v$(VERSION)" -m "v$(VERSION)"
 	@{ command -v uv >/dev/null && uv build --wheel -o dist; } \
 	  || $(PY) -m build --wheel 2>/dev/null \
@@ -147,27 +147,19 @@ stop: ## stop ALL managed instances
 stop/%:
 	@$(BIN)/stop $*
 
+# sandbox ops delegate to the CLI, which resolves the sandbox path (new ~/.vsterm/sandboxes/<name>
+# with legacy fallback) in one place — see vsterm.paths.sandbox / vsterm.cli.
 clean: ## prune caches from all sandboxes (warns about orphans with no matching spec)
-	@names=" $(SPECS) "; \
-	say() { if [ -x "$(PY)" ]; then PYTHONPATH="$(CURDIR)" "$(PY)" -m vsterm.console "$$1" "$$2"; else printf '%s\n' "$$2"; fi; }; \
-	for d in "$$HOME"/.vsterm.*; do \
-	  [ -d "$$d" ] || continue; \
-	  n="$${d##*/.vsterm.}"; \
-	  case "$$names" in \
-	    *" $$n "*) ;; \
-	    *) say warn "clean: orphan sandbox '$$d' — no spec '$$n' (remove with: make destroy/$$n)" ;; \
-	  esac; \
-	  $(BIN)/clean "$$d"; \
-	done
+	@$(PY) -m vsterm.cli clean
 
 clean/%:
-	@$(BIN)/clean $$HOME/.vsterm.$*
+	@$(PY) -m vsterm.cli clean $*
 
 destroy/%:
-	@$(BIN)/stop --hard $* ; rm -rf $$HOME/.vsterm.$* && echo "destroyed ~/.vsterm.$*"
+	@$(PY) -m vsterm.cli destroy $*
 
 reseed/%:
-	@rm -f $$HOME/.vsterm.$*/.vsterm-seeded && echo "reseed: $* rebuilds its layout from the recipe on next launch"
+	@$(PY) -m vsterm.cli reseed $*
 
 code: $(CODE_STAMP) ## download the vsterm-managed VS Code (private copy; one for ALL specs). CSS is patched in per-launch.
 

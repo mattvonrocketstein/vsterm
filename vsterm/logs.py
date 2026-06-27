@@ -21,7 +21,9 @@ KEY_LOGS = [
 
 
 def newest_log_dir(spec):
-    sandbox = os.path.expanduser(f"~/.vsterm.{spec}")
+    from vsterm import paths
+
+    sandbox = str(paths.sandbox(spec))
     sessions = sorted(glob.glob(os.path.join(sandbox, "logs", "*")), reverse=True)
     return sandbox, (sessions[0] if sessions else None)
 

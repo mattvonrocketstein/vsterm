@@ -161,6 +161,19 @@ def venv_env(raw, cwd):
     return {"terminal.integrated.env.linux": env, "terminal.integrated.env.osx": dict(env)}
 
 
+# the vars `source <venv>/bin/activate` exports. `venv: false` clears any that LEAKED IN from the
+# launch shell (e.g. vsterm started from an already-activated venv), so the spec's terminals start
+# with no virtualenv marked active.
+VENV_VARS = ("VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT", "_OLD_VIRTUAL_PATH", "_OLD_VIRTUAL_PS1", "PYTHONHOME")
+
+
+def venv_unset_map():
+    """Terminal env that clears a leaked virtualenv — each var set to JSON null, which VS Code
+    treats as 'remove this variable' from the terminal environment. (PATH is deliberately left
+    alone: it can't be surgically un-prepended in static config without risking an empty PATH.)"""
+    return {k: None for k in VENV_VARS}
+
+
 def prompt_env(prompt, name, here):
     """The bare terminal env vars that drive the managed prompt for spec `name`.
 
@@ -168,14 +181,14 @@ def prompt_env(prompt, name, here):
     anchors the vendored binary, and VSTERM_PROMPT_CONFIG (when the spec embeds a `config`) points
     at the file vsterm materializes at launch — ~/.vsterm.<name>/prompt.<ext> (see bin/build-specs
     --write-prompt). No config -> the backend's own default."""
-    from vsterm.config import expand_cwd
+    from vsterm import paths
     from vsterm.prompt import config_ext, validate
 
     backend = validate(prompt["backend"])
     env = {"VSTERM_PROMPT_BACKEND": backend, "VSTERM_ROOT": here}
     if prompt.get("config") is not None:
         ext = config_ext(backend)
-        env["VSTERM_PROMPT_CONFIG"] = expand_cwd(f"$HOME/.vsterm.{name}/prompt.{ext}")
+        env["VSTERM_PROMPT_CONFIG"] = str(paths.sandbox(name) / f"prompt.{ext}")
     return env
 
 
@@ -208,8 +221,11 @@ def workspace_obj(spec, use_folder=False, here=None):
     # `source`-ing in a shell so it applies uniformly to EVERY terminal and OVERRIDES the
     # inherited environment (entries are merged on top of the parent env).
     env = {}
-    if spec.get("venv"):
-        env.update(venv_env_map(spec["venv"], cwd))
+    venv = spec.get("venv")
+    if venv is False:
+        env.update(venv_unset_map())       # `venv: false` -> scrub a leaked virtualenv
+    elif venv:                             # a path string -> activate that venv
+        env.update(venv_env_map(venv, cwd))
     if spec.get("prompt"):
         if here is None:
             raise ValueError("workspace_obj: spec has `prompt` but no `here` (repo root) given")

@@ -18,6 +18,7 @@ POLL="${VSTERM_HOVER_POLL:-0.25}"
 
 command -v xdotool >/dev/null 2>&1 || { echo "focus-on-hover: xdotool not found — skipping (install xdotool)" >&2; exit 0; }
 have_xwininfo=0; command -v xwininfo >/dev/null 2>&1 && have_xwininfo=1
+have_xprop=0;    command -v xprop    >/dev/null 2>&1 && have_xprop=1
 
 # window id whose title ends with the literal suffix (e.g. "qa (Workspace)")
 find_win() {
@@ -48,6 +49,35 @@ geometry() {
   fi
 }
 
+# EWMH stacking order (bottom -> top) of managed top-levels as DECIMAL ids; empty if xprop or the WM
+# can't report it (then obscured() falls back to "not obscured" and behavior is unchanged).
+stacking() {
+  [ "$have_xprop" = 1 ] || return 1
+  xprop -root _NET_CLIENT_LIST_STACKING 2>/dev/null \
+    | sed -e 's/.*# *//' -e 's/,//g' | tr ' ' '\n' \
+    | while read -r h; do [ -n "$h" ] && printf '%d\n' "$h" 2>/dev/null; done
+}
+
+# True (0) iff a window stacked ABOVE $win also covers the pointer (mx,my) — i.e. our window is
+# obscured at the cursor, so we must NOT grab focus. This is what stops two OVERLAPPING focus_on_hover
+# windows from fighting: only the visually-topmost one activates. Reuses geometry(); falls back to
+# "not obscured" when the stacking list is unavailable or doesn't contain $win — so the solo case and
+# non-EWMH WMs behave exactly as before.
+obscured() {
+  local w above=0 ox oy ow oh
+  while read -r w; do
+    [ -n "$w" ] || continue
+    if [ "$w" = "$win" ]; then above=1; continue; fi   # entries AFTER $win are stacked above it
+    [ "$above" = 1 ] || continue
+    read -r ox oy ow oh < <(geometry "$w"); [ -n "${ox:-}" ] || continue
+    if [ "$mx" -ge "$ox" ] && [ "$mx" -lt "$((ox + ow))" ] && \
+       [ "$my" -ge "$oy" ] && [ "$my" -lt "$((oy + oh))" ]; then
+      return 0
+    fi
+  done < <(stacking)
+  return 1
+}
+
 # Wait for the window to appear, then LOCK onto that specific id. We deliberately do NOT re-find
 # by title afterward: a relaunch creates a NEW window with the SAME title, so re-adopting it would
 # leave one helper running per relaunch. We exit once OUR window is gone (getwindowname fails).
@@ -62,10 +92,11 @@ while xdotool getwindowname "$win" >/dev/null 2>&1; do
   [ -n "${mx:-}" ] || { sleep "$POLL"; continue; }
   if [ "$mx" -ge "$gx" ] && [ "$mx" -lt "$((gx + gw))" ] && \
      [ "$my" -ge "$gy" ] && [ "$my" -lt "$((gy + gh))" ]; then
-    # only when not already active, to avoid spamming the WM. windowactivate uses EWMH
-    # _NET_ACTIVE_WINDOW (focus + raise) — more reliable than windowfocus under focus-stealing
-    # prevention; the trade-off is it also raises the window.
-    if [ "$(xdotool getactivewindow 2>/dev/null || echo 0)" != "$win" ]; then
+    # only when not already active (avoid spamming the WM) AND when our window is the topmost one at
+    # the cursor (obscured() — otherwise two overlapping focus_on_hover windows fight). windowactivate
+    # uses EWMH _NET_ACTIVE_WINDOW (focus + raise) — more reliable than windowfocus under focus-
+    # stealing prevention; the trade-off is it also raises the window.
+    if [ "$(xdotool getactivewindow 2>/dev/null || echo 0)" != "$win" ] && ! obscured; then
       xdotool windowactivate "$win" 2>/dev/null || true
     fi
   fi

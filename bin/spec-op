@@ -20,7 +20,7 @@ import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
-from vsterm import ops  # noqa: E402
+from vsterm import ops, paths  # noqa: E402
 from vsterm.capture import capture_from_sandbox  # noqa: E402
 from vsterm.config import load_specs, write_spec, delete_spec  # noqa: E402
 
@@ -73,9 +73,15 @@ def main():
     dest_name = a.src if in_place else a.dest
     if not in_place and a.dest in by_name:
         _die(f"{a.op}: '{a.dest}' already exists — remove it first (make remove/{a.dest})")
+    if not in_place:  # the new name must not shadow a vsterm subcommand (`vsterm <name>` launches)
+        from vsterm.cli import RESERVED_NAMES
+
+        if a.dest in RESERVED_NAMES:
+            _die(f"{a.op}: '{a.dest}' is a reserved vsterm command — pick another name "
+                 f"(else `vsterm {a.dest}` runs the command, not the spec)")
 
     if a.op == "remove":
-        sandbox = os.path.expanduser(f"~/.vsterm.{a.src}")
+        sandbox = str(paths.sandbox(a.src))
         delete_spec(HERE, a.src)
         old_ws = os.path.join(HERE, "workspaces", f"{a.src}.code-workspace")
         if os.path.exists(old_ws):
@@ -103,7 +109,7 @@ def main():
             _die("move: needs a destination (move/<src>/<dest>)")
         if a.dest == a.src:
             _die(f"move: source and destination are the same ('{a.src}')")
-        src_sb = os.path.expanduser(f"~/.vsterm.{a.src}")
+        src_sb = str(paths.sandbox(a.src))
         pid = _running(src_sb)
         if pid:
             _die(f"move: '{a.src}' is running (pid {pid}) — stop it first: make stop/{a.src}")
@@ -113,7 +119,7 @@ def main():
         old_ws = os.path.join(HERE, "workspaces", f"{a.src}.code-workspace")
         if os.path.exists(old_ws):
             os.remove(old_ws)  # regenerated as <dest> by the following build
-        dst_sb = os.path.expanduser(f"~/.vsterm.{a.dest}")
+        dst_sb = str(paths.sandbox(a.dest))
         if os.path.isdir(src_sb):
             if os.path.exists(dst_sb):
                 _say("warn", f"move: a sandbox for '{a.dest}' already exists — left '{a.src}' "
@@ -130,7 +136,7 @@ def main():
     elif a.op == "snap":
         # capture the CURRENT live layout of any spec (frozen or thawed) into a captured
         # recipe — in place (refresh its snapshot) or to a new dest.
-        sandbox = os.path.expanduser(f"~/.vsterm.{a.src}")
+        sandbox = str(paths.sandbox(a.src))
         pid = _running(sandbox)
         if pid and not a.force:
             _say("warn", f"snap: stopping running '{a.src}' (pid {pid}) to capture its current layout…")
@@ -150,7 +156,7 @@ def main():
     elif a.op == "freeze":
         if ops.is_frozen(src):
             _die(f"freeze: '{a.src}' is already frozen")
-        sandbox = os.path.expanduser(f"~/.vsterm.{a.src}")
+        sandbox = str(paths.sandbox(a.src))
         pid = _running(sandbox)
         if pid and not a.force:
             _say("warn", f"freeze: stopping running '{a.src}' (pid {pid}) to flush its layout…")

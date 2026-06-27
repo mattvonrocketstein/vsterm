@@ -94,7 +94,7 @@ def _du(path):
 def collect(spec="base", here=None):
     """Gather version/diagnostic data for `spec`'s sandbox as a plain (JSON-serializable) dict."""
     here = here or _root()
-    sandbox = os.path.join(os.path.expanduser("~"), f".vsterm.{spec}")
+    sandbox = str(paths.sandbox(spec))
     extdir = str(paths.extensions_dir())  # shared install now lives under ~/.vsterm (not the repo)
     code_bin = _code_binary(here)
 

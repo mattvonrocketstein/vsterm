@@ -53,6 +53,16 @@ def test_no_venv_sets_no_terminal_env():
     assert not any(k.startswith("terminal.integrated.env") for k in obj["settings"])
 
 
+def test_venv_false_unsets_leaked_virtualenv_vars():
+    obj = layout.workspace_obj({"terminals_per_quad": 1, "cwd": "/tmp/x", "venv": False})
+    env = obj["settings"]["terminal.integrated.env.linux"]
+    # each venv marker set to JSON null -> VS Code removes it from the terminal env
+    assert env["VIRTUAL_ENV"] is None and env["VIRTUAL_ENV_PROMPT"] is None
+    assert env["_OLD_VIRTUAL_PATH"] is None and env["PYTHONHOME"] is None
+    assert "PATH" not in env  # PATH is left intact (never nuked)
+    assert obj["settings"]["terminal.integrated.env.osx"]["VIRTUAL_ENV"] is None  # mirrored to osx
+
+
 def test_prompt_starship_sets_profile_and_env():
     obj = layout.workspace_obj(
         {"name": "qa", "terminals_per_quad": 1, "cwd": "/tmp/x",
@@ -65,7 +75,7 @@ def test_prompt_starship_sets_profile_and_env():
     env = s["terminal.integrated.env.linux"]
     assert env["VSTERM_PROMPT_BACKEND"] == "starship"
     assert env["VSTERM_ROOT"] == "/repo"
-    assert env["VSTERM_PROMPT_CONFIG"].endswith("/.vsterm.qa/prompt.toml")
+    assert env["VSTERM_PROMPT_CONFIG"].endswith("qa/prompt.toml")  # in qa's sandbox (new or legacy)
 
 
 def test_prompt_ohmyposh_backend_and_ext():
@@ -75,7 +85,7 @@ def test_prompt_ohmyposh_backend_and_ext():
         here="/repo")
     env = obj["settings"]["terminal.integrated.env.linux"]
     assert env["VSTERM_PROMPT_BACKEND"] == "oh-my-posh"
-    assert env["VSTERM_PROMPT_CONFIG"].endswith("/.vsterm.ops/prompt.omp.json")
+    assert env["VSTERM_PROMPT_CONFIG"].endswith("ops/prompt.omp.json")  # in ops's sandbox
 
 
 def test_prompt_without_config_omits_config_var():

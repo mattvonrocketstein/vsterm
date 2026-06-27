@@ -101,11 +101,13 @@ function watchTerminalAppearance(predicate, action) {
 // the *next* unrelated event. One cheap timer re-scans all watchers so a rename is picked up
 // within RENAME_RESCAN_MS regardless. (Events still drive instant open/close/focus handling.)
 const RENAME_RESCAN_MS = 1000;
+// how long the one-shot "tab names may have drifted" notice stays before auto-dismissing.
+const DRIFT_NOTICE_MS = 8000;
 
 // Action for a vsterm.conventions entry: focus the matched terminal and send each of the
-// convention's commands into it. The default conventions are the process-compose stack
-// (`process-compose --no-server up` — `--no-server` disables the control server so there's no
-// TCP 8080 to collide on across concurrent specs) and `claude` for a "robot" tab.
+// convention's commands into it. The default conventions are the project's process-compose stack
+// (`vsterm pc up` — brings up / attaches the cwd's process-compose.yaml via vsterm's managed,
+// per-project UDS server: no port collision, survives reloads, clean teardown) and `claude` for "robot".
 function runConvention(name, cmds, term) {
   vscode.window.showInformationMessage(`vsterm: '${name}' tab found — running convention`);
   term.show();
@@ -382,11 +384,13 @@ class AutomationBarProvider {
     return Object.keys(automationMap()).map((name) => {
       const item = new vscode.TreeItem(name, vscode.TreeItemCollapsibleState.None);
       if (findTerminal(name)) {
-        // tab exists -> greyed, no `command` (the only real way to make a row non-clickable)
-        item.iconPath = new vscode.ThemeIcon("pass-filled", new vscode.ThemeColor("disabledForeground"));
+        // tab exists -> clicking FOCUSES it (createAutomationTab focuses an existing tab). The
+        // filled-check icon distinguishes "running" from the idle ▶, but the row stays interactive.
+        item.iconPath = new vscode.ThemeIcon("pass-filled", new vscode.ThemeColor("charts.green"));
         item.description = "running";
-        item.tooltip = `"${name}" is running`;
+        item.tooltip = `Focus "${name}"`;
         item.contextValue = "running";
+        item.command = { command: "vsterm.automationBar.createTab", title: "Focus", arguments: [name] };
       } else {
         item.iconPath = new vscode.ThemeIcon("play");
         item.tooltip = `Create "${name}" tab and run its automation`;
@@ -396,6 +400,14 @@ class AutomationBarProvider {
       return item;
     });
   }
+}
+
+// The spec cwd vsterm bakes into terminal.integrated.cwd. The createTerminal *API* does NOT apply
+// that setting (only UI/command-created terminals honor it), so pass it explicitly — otherwise an
+// automation tab opens in the default dir and its relative commands (e.g. `pushd ../infracode`,
+// `process-compose`) run in the wrong place.
+function specCwd() {
+  return vscode.workspace.getConfiguration("terminal.integrated").get("cwd") || undefined;
 }
 
 // Create (or focus) the editor terminal for an automation tab; the per-name watcher then sends
@@ -412,7 +424,7 @@ function createAutomationTab(name) {
       vscode.window.tabGroups.activeTabGroup &&
       vscode.window.tabGroups.activeTabGroup.viewColumn) ||
     vscode.ViewColumn.Active;
-  vscode.window.createTerminal({ name, location: { viewColumn: col } }).show();
+  vscode.window.createTerminal({ name, cwd: specCwd(), location: { viewColumn: col } }).show();
 }
 
 function activate(context) {
@@ -442,7 +454,7 @@ function activate(context) {
           vscode.window.tabGroups.activeTabGroup &&
           vscode.window.tabGroups.activeTabGroup.viewColumn) ||
         vscode.ViewColumn.Active;
-      vscode.window.createTerminal({ location: { viewColumn: col } }).show();
+      vscode.window.createTerminal({ cwd: specCwd(), location: { viewColumn: col } }).show();
     })
   );
   registerCssWatcher(context); // auto reload-css on User/vsterm.css save
@@ -574,17 +586,17 @@ function activate(context) {
       problems.push(`no terminal named ${missing.map((n) => `"${n}"`).join(", ")}`);
     if (want && !focused) problems.push(`focus target "${want}" not found`);
     if (!problems.length) return;
-    vscode.window
-      .showWarningMessage(
-        `vsterm automation: ${problems.join("; ")} — tab names may have drifted.`,
-        "Re-run"
-      )
-      .then((sel) => {
-        if (sel !== "Re-run") return;
-        focused = false;
-        mapWatchers.forEach((w) => w.reset());
-        if (focusWatcher) focusWatcher.reset();
-      });
+    // Self-dismissing toast: a progress notification closes when its task resolves, so this clears
+    // after DRIFT_NOTICE_MS. (showWarningMessage with a "Re-run" button lingered until manually
+    // dismissed — VS Code has no timeout for it.) Re-run via the "vsterm: Run Startup Automation"
+    // command (vsterm.runAutomation), which clears the latches and re-fires for current tabs.
+    vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: `vsterm automation: ${problems.join("; ")} — tab names may have drifted (run “vsterm: Run Startup Automation” to retry)`,
+      },
+      () => new Promise((resolve) => setTimeout(resolve, DRIFT_NOTICE_MS))
+    );
   }, 10000);
   D.push({ dispose: () => clearTimeout(driftTimer) });
 

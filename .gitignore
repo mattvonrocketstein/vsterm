@@ -43,3 +43,4 @@ __pycache__/
 
 # screenshots / scratch output (bin/screenshot writes here)
 /scratch/
+TODO.md

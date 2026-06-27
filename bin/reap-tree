@@ -3,9 +3,13 @@
 #
 # Spawned DETACHED by the vsterm extension's deactivate() on graceful window teardown (the X
 # button, Reload, quit, and `make stop`'s SIGTERM all run deactivate). It cleans up terminal
-# subprocesses that would otherwise ORPHAN and survive — e.g. process-compose, which detaches
-# from its controlling terminal so the pty-close SIGHUP never reaches it (see bin/stop: stop only
-# kills argv-tagged VS Code processes, not the shells' children).
+# subprocesses that would otherwise ORPHAN and survive — e.g. a bare `process-compose --no-server`,
+# which detaches from its controlling terminal so the pty-close SIGHUP never reaches it (see bin/stop:
+# stop only kills argv-tagged VS Code processes, not the shells' children).
+#
+# NOTE: a vsterm-MANAGED process-compose server (`vsterm pc up`) is deliberately detached into its own
+# session and is NOT a descendant of main, so the reaper neither sees nor kills it — that's correct: it
+# survives reloads by design and is torn down cleanly by `vsterm pc down` (which `vsterm stop` invokes).
 #
 # How it preserves the persisted layout: while the VS Code main is ALIVE we only ACCUMULATE its
 # descendant pids (never kill). The main flushes its editor grid during shutdown with terminals

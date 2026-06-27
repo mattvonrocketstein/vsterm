@@ -192,6 +192,193 @@ def _matrix_theme():
     }
 
 
+# Dracula — the canonical upstream palette, verbatim (draculatheme.com / the Dracula spec,
+# spec.draculatheme.com; MIT). The 11 core swatches plus the official terminal palette's BRIGHT
+# ANSI variants and the #21222c darker surface the official VS Code theme uses for panels/black.
+# We embed the palette (the reusable upstream artifact) and apply only vsterm's theme shape below.
+DRACULA = {
+    "bg": "#282a36",       # Background
+    "current": "#44475a",  # Current Line / Selection
+    "fg": "#f8f8f2",       # Foreground
+    "comment": "#6272a4",  # Comment (also the bright-black ANSI)
+    "cyan": "#8be9fd",
+    "green": "#50fa7b",
+    "orange": "#ffb86c",
+    "pink": "#ff79c6",
+    "purple": "#bd93f9",
+    "red": "#ff5555",
+    "yellow": "#f1fa8c",
+    "bg_dark": "#21222c",  # darker surface / ANSI black
+    # official Dracula terminal BRIGHT variants
+    "bright_red": "#ff6e6e", "bright_green": "#69ff94", "bright_yellow": "#ffffa5",
+    "bright_blue": "#d6acff", "bright_magenta": "#ff92df", "bright_cyan": "#a4ffff",
+    "bright_white": "#ffffff",
+}
+
+
+def _dracula_theme():
+    """A FULL Dracula workbench theme: the canonical #282a36 background, soft-white text, Dracula's
+    signature cool accents (cyan/pink/purple), and its official ANSI terminal mapping (blue->purple,
+    magenta->pink, with the canonical bright variants). Same shape as _nord_theme(); keeps the four
+    QUADRANT_KEYS the CSS reads. All colors come from the DRACULA palette above."""
+    c = DRACULA
+    return {
+        # quadrant drivers (NW / SW / NE / SE). Dracula reads as purple/pink/cyan on dark, so we
+        # use those + the muted comment blue — NOT green/orange, which tint to green/brown over the
+        # dark base and read off-brand. (green/orange still drive the ANSI terminal palette below.)
+        "charts.blue": c["cyan"], "charts.green": c["pink"],
+        "charts.purple": c["purple"], "charts.orange": c["comment"],
+        # editor
+        "editor.background": c["bg"], "editor.foreground": c["fg"],
+        "editor.lineHighlightBackground": c["current"], "editor.selectionBackground": c["current"],
+        "editorCursor.foreground": c["fg"],
+        "editorLineNumber.foreground": c["comment"], "editorLineNumber.activeForeground": c["fg"],
+        "editorWhitespace.foreground": c["current"],
+        "editorIndentGuide.background1": c["current"], "editorIndentGuide.activeBackground1": c["comment"],
+        # tabs
+        "editorGroupHeader.tabsBackground": c["bg"], "editorGroup.border": c["bg_dark"],
+        "tab.activeBackground": c["current"], "tab.inactiveBackground": c["bg_dark"],
+        "tab.activeForeground": c["fg"], "tab.inactiveForeground": c["comment"],
+        "tab.border": c["bg"], "tab.activeBorderTop": c["pink"],
+        # side bar / activity bar / panel
+        "sideBar.background": c["bg_dark"], "sideBar.foreground": c["fg"],
+        "sideBarTitle.foreground": c["fg"], "sideBarSectionHeader.background": c["current"],
+        "sideBarSectionHeader.foreground": c["fg"],
+        "activityBar.background": c["bg"], "activityBar.foreground": c["purple"],
+        "activityBar.inactiveForeground": c["comment"],
+        "activityBarBadge.background": c["pink"], "activityBarBadge.foreground": c["bg"],
+        "panel.background": c["bg"], "panel.border": c["comment"],
+        "panelTitle.activeForeground": c["fg"], "panelTitle.inactiveForeground": c["comment"],
+        # status bar
+        "statusBar.background": c["bg_dark"], "statusBar.foreground": c["fg"],
+        "statusBar.noFolderBackground": c["bg_dark"], "statusBar.debuggingBackground": c["red"],
+        "statusBarItem.remoteBackground": c["purple"], "statusBarItem.remoteForeground": c["bg"],
+        # inputs / lists / widgets
+        "input.background": c["bg_dark"], "input.foreground": c["fg"], "input.border": c["comment"],
+        "dropdown.background": c["bg_dark"], "dropdown.foreground": c["fg"],
+        "list.activeSelectionBackground": c["current"], "list.activeSelectionForeground": c["fg"],
+        "list.inactiveSelectionBackground": c["bg_dark"], "list.hoverBackground": c["current"],
+        "list.highlightForeground": c["cyan"],
+        "editorWidget.background": c["bg_dark"], "editorWidget.border": c["comment"],
+        "quickInput.background": c["bg_dark"], "quickInput.foreground": c["fg"],
+        # accents
+        "focusBorder": c["purple"], "textLink.foreground": c["cyan"], "textLink.activeForeground": c["green"],
+        "button.background": c["purple"], "button.foreground": c["bg"], "button.hoverBackground": c["pink"],
+        "progressBar.background": c["pink"],
+        # diagnostics / git
+        "editorError.foreground": c["red"], "editorWarning.foreground": c["yellow"],
+        "editorInfo.foreground": c["cyan"], "editorHint.foreground": c["green"],
+        "gitDecoration.modifiedResourceForeground": c["yellow"],
+        "gitDecoration.deletedResourceForeground": c["red"],
+        "gitDecoration.untrackedResourceForeground": c["green"],
+        "gitDecoration.addedResourceForeground": c["green"],
+        "gitDecoration.ignoredResourceForeground": c["comment"],
+        "gitDecoration.conflictingResourceForeground": c["orange"],
+        "statusBarItem.errorBackground": c["red"], "statusBarItem.warningBackground": c["orange"],
+        # integrated terminal — Dracula's official ANSI mapping (blue->purple, magenta->pink)
+        "terminal.background": c["bg"], "terminal.foreground": c["fg"], "terminalCursor.foreground": c["fg"],
+        "terminal.ansiBlack": c["bg_dark"], "terminal.ansiBrightBlack": c["comment"],
+        "terminal.ansiRed": c["red"], "terminal.ansiBrightRed": c["bright_red"],
+        "terminal.ansiGreen": c["green"], "terminal.ansiBrightGreen": c["bright_green"],
+        "terminal.ansiYellow": c["yellow"], "terminal.ansiBrightYellow": c["bright_yellow"],
+        "terminal.ansiBlue": c["purple"], "terminal.ansiBrightBlue": c["bright_blue"],
+        "terminal.ansiMagenta": c["pink"], "terminal.ansiBrightMagenta": c["bright_magenta"],
+        "terminal.ansiCyan": c["cyan"], "terminal.ansiBrightCyan": c["bright_cyan"],
+        "terminal.ansiWhite": c["fg"], "terminal.ansiBrightWhite": c["bright_white"],
+    }
+
+
+# Tokyo Night — the canonical upstream palette, verbatim (folke/tokyonight.nvim, the `night` style;
+# MIT). Deep blue-black ground with blue/purple/cyan/teal accents. We embed the palette (the reusable
+# upstream artifact) and apply only vsterm's theme shape below.
+TOKYONIGHT = {
+    "bg": "#1a1b26",            # editor background (night)
+    "bg_dark": "#16161e",       # sidebar/panels/status
+    "bg_highlight": "#292e42",  # line/hover/active-tab
+    "fg": "#c0caf5",            # body text
+    "fg_dark": "#a9b1d6",       # dimmer text / terminal default
+    "fg_gutter": "#3b4261",     # gutter / borders / selection
+    "comment": "#565f89",       # inactive/muted text
+    "dark3": "#545c7e",
+    "black": "#15161e",         # terminal ANSI black
+    "term_black": "#414868",    # terminal bright-black
+    "blue": "#7aa2f7", "cyan": "#7dcfff", "teal": "#73daca", "blue1": "#2ac3de",
+    "magenta": "#bb9af7", "purple": "#9d7cd8",
+    "green": "#9ece6a", "yellow": "#e0af68", "orange": "#ff9e64",
+    "red": "#f7768e", "red1": "#db4b4b",
+}
+
+
+def _tokyonight_theme():
+    """A FULL Tokyo Night workbench theme: the canonical deep blue-black ground, soft text, and its
+    cool blue/purple/cyan/teal accents (which also drive the quadrants — its warm green/orange would
+    tint green/brown, so they stay in the ANSI terminal only). Same shape as _nord_theme(); all colors
+    come from the TOKYONIGHT palette above."""
+    c = TOKYONIGHT
+    return {
+        # quadrant drivers (NW / SW / NE / SE) — Tokyo Night's cool signature accents
+        "charts.blue": c["blue"], "charts.green": c["teal"],
+        "charts.purple": c["magenta"], "charts.orange": c["cyan"],
+        # editor
+        "editor.background": c["bg"], "editor.foreground": c["fg"],
+        "editor.lineHighlightBackground": c["bg_highlight"], "editor.selectionBackground": c["fg_gutter"],
+        "editorCursor.foreground": c["fg"],
+        "editorLineNumber.foreground": c["fg_gutter"], "editorLineNumber.activeForeground": c["fg_dark"],
+        "editorWhitespace.foreground": c["fg_gutter"],
+        "editorIndentGuide.background1": c["fg_gutter"], "editorIndentGuide.activeBackground1": c["dark3"],
+        # tabs
+        "editorGroupHeader.tabsBackground": c["bg"], "editorGroup.border": c["bg_dark"],
+        "tab.activeBackground": c["bg_highlight"], "tab.inactiveBackground": c["bg_dark"],
+        "tab.activeForeground": c["fg"], "tab.inactiveForeground": c["comment"],
+        "tab.border": c["bg"], "tab.activeBorderTop": c["blue"],
+        # side bar / activity bar / panel
+        "sideBar.background": c["bg_dark"], "sideBar.foreground": c["fg_dark"],
+        "sideBarTitle.foreground": c["fg"], "sideBarSectionHeader.background": c["bg_highlight"],
+        "sideBarSectionHeader.foreground": c["fg"],
+        "activityBar.background": c["bg"], "activityBar.foreground": c["blue"],
+        "activityBar.inactiveForeground": c["comment"],
+        "activityBarBadge.background": c["blue"], "activityBarBadge.foreground": c["bg"],
+        "panel.background": c["bg"], "panel.border": c["bg_highlight"],
+        "panelTitle.activeForeground": c["fg"], "panelTitle.inactiveForeground": c["comment"],
+        # status bar
+        "statusBar.background": c["bg_dark"], "statusBar.foreground": c["fg_dark"],
+        "statusBar.noFolderBackground": c["bg_dark"], "statusBar.debuggingBackground": c["red"],
+        "statusBarItem.remoteBackground": c["blue"], "statusBarItem.remoteForeground": c["bg"],
+        # inputs / lists / widgets
+        "input.background": c["bg_dark"], "input.foreground": c["fg"], "input.border": c["fg_gutter"],
+        "dropdown.background": c["bg_dark"], "dropdown.foreground": c["fg"],
+        "list.activeSelectionBackground": c["bg_highlight"], "list.activeSelectionForeground": c["fg"],
+        "list.inactiveSelectionBackground": c["bg_dark"], "list.hoverBackground": c["bg_highlight"],
+        "list.highlightForeground": c["blue"],
+        "editorWidget.background": c["bg_dark"], "editorWidget.border": c["fg_gutter"],
+        "quickInput.background": c["bg_dark"], "quickInput.foreground": c["fg"],
+        # accents
+        "focusBorder": c["blue"], "textLink.foreground": c["blue"], "textLink.activeForeground": c["cyan"],
+        "button.background": c["blue"], "button.foreground": c["bg"], "button.hoverBackground": c["blue1"],
+        "progressBar.background": c["blue"],
+        # diagnostics / git
+        "editorError.foreground": c["red"], "editorWarning.foreground": c["yellow"],
+        "editorInfo.foreground": c["blue"], "editorHint.foreground": c["teal"],
+        "gitDecoration.modifiedResourceForeground": c["yellow"],
+        "gitDecoration.deletedResourceForeground": c["red"],
+        "gitDecoration.untrackedResourceForeground": c["green"],
+        "gitDecoration.addedResourceForeground": c["green"],
+        "gitDecoration.ignoredResourceForeground": c["comment"],
+        "gitDecoration.conflictingResourceForeground": c["orange"],
+        "statusBarItem.errorBackground": c["red"], "statusBarItem.warningBackground": c["orange"],
+        # integrated terminal — canonical Tokyo Night ANSI palette
+        "terminal.background": c["bg"], "terminal.foreground": c["fg_dark"], "terminalCursor.foreground": c["fg"],
+        "terminal.ansiBlack": c["black"], "terminal.ansiBrightBlack": c["term_black"],
+        "terminal.ansiRed": c["red"], "terminal.ansiBrightRed": c["red"],
+        "terminal.ansiGreen": c["green"], "terminal.ansiBrightGreen": c["green"],
+        "terminal.ansiYellow": c["yellow"], "terminal.ansiBrightYellow": c["yellow"],
+        "terminal.ansiBlue": c["blue"], "terminal.ansiBrightBlue": c["blue"],
+        "terminal.ansiMagenta": c["magenta"], "terminal.ansiBrightMagenta": c["magenta"],
+        "terminal.ansiCyan": c["cyan"], "terminal.ansiBrightCyan": c["cyan"],
+        "terminal.ansiWhite": c["fg_dark"], "terminal.ansiBrightWhite": c["fg"],
+    }
+
+
 THEMES = {
     # Nord — a FULL per-spec workbench theme (Polar Night bg, Snow Storm text, Frost accents,
     # Aurora diagnostics, full ANSI terminal); see _nord_theme(). Previously this was only the
@@ -199,6 +386,10 @@ THEMES = {
     "nord": _nord_theme(),
     # Matrix — a FULL theme too: the canonical digital-rain green scheme; see _matrix_theme().
     "matrix": _matrix_theme(),
+    # Dracula — a FULL theme: the canonical upstream palette (draculatheme.com); see _dracula_theme().
+    "dracula": _dracula_theme(),
+    # Tokyo Night — a FULL theme: the canonical upstream palette (tokyonight.nvim); see _tokyonight_theme().
+    "tokyo-night": _tokyonight_theme(),
     # amber stays ACCENT-ONLY (just the four quadrant drivers): it recolors the 2x2 quadrant tints
     # + title bar and leaves the rest to your base VS Code theme. Flesh it out like _nord_theme()
     # / _matrix_theme() to make it a full theme too.
@@ -217,10 +408,12 @@ TITLEBARS = {
     "nord": ("#2e3440", "#88c0d0"),    # Polar Night bg, Frost-cyan text
     "amber": ("#1a1200", "#ffb000"),   # near-black bg, amber text
     "matrix": ("#0D0208", "#00FF41"),  # canonical Vampire Black bg, Erin matrix-green text
+    "dracula": ("#282a36", "#bd93f9"),  # Dracula background bg, signature purple text
+    "tokyo-night": ("#1a1b26", "#7aa2f7"),  # Tokyo Night deep blue-black bg, signature blue text
 }
 
 # Friendly aliases -> canonical theme name (so `theme: "nordic"` and `theme: "nord"` both work).
-ALIASES = {"nordic": "nord", "green": "matrix"}
+ALIASES = {"nordic": "nord", "green": "matrix", "tokyonight": "tokyo-night", "tokyo": "tokyo-night"}
 
 
 def theme_names():

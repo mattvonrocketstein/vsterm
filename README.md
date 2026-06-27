@@ -16,51 +16,53 @@ Some more terminology:
 
 Why do vsterms *need* management?  Well, VS Code is stubborn, especially when it comes to all these edge-cases that touch on matters of statefulness, presuming it is always singleton, config corruption and problems with mobility and reproducibility.  Even with `--user-data-dir ...` attempts at isolation, things get strange once you're off the happy path.  Besides,
 
-* It takes some real convicing to turn it from an editor into a terminal.
-* It takes even more convicing to freeze that setup and make it reproducible.
+* It takes some real convincing to turn it from an editor into a terminal.
+* It takes even more convincing to freeze that setup and make it reproducible.
 
 Anyway, **isolation is a feature.**  If you're already a vscode user, you don't want terminal specific shortcuts or other config colliding with your editor, and you don't want a floating external to open editors *inside* the terminal instead of the main vscode instance.  
 
-So back to terminology.  An *instance* of vsterm really has two pieces called a *sandbox* and a *spec*.
+## CONCEPTS 
+
+Back to terminology.  An *instance* of vsterm really has two pieces called a *sandbox* and a *spec*.
 
 **sandbox**:
-:  The `--user-data-dir` ultimately, living at `~/.vsterm.<name>`.  A running instance of a spec.  Might be *disposable* and rebuilt from the spec on each launch.
+:  The `--user-data-dir` ultimately, living at `~/.vsterm/sandboxes/<name>` (legacy `~/.vsterm.<name>` is still honored until `vsterm bootstrap` migrates it).  A running instance of a spec.  Might be *disposable* and rebuilt from the spec on each launch.
 
 **spec**:
 :  A named setup, defined as data in `specs/<name>.json` (one file per spec), compiled into a generated `.code-workspace` that boots a terminal layout on open.
 
-These two objects have different verbs, a small algebra in two families:
+The operator vocabulary splits four ways, by what it touches:
 
-### *Spec Operators* 
-
-Edit the vsterm's *definition*.
-
-* `create` ⇄ `remove` (alias `rm`), 
-* `copy`,
-* `thaw`.
-
-* `move` (alias `rename`)
-
-### *Sandbox Operators* 
-
-Manage the *runtime*:
-
-* `stop`, `clean`, `destroy`.
-
-### *Bridge Operators* 
-
-Use specs and sandboxes: 
-
-* `launch` spec -> sandbox
-* `snap` sandbox -> spec
-* `freeze`
-
-### *Query Operators* 
-
-`list`, `stat`, `info`, `logs`.
+* **Spec ops** — edit the *definition*: `create` ⇄ `remove` (alias `rm`), `copy`, `move`
+  (alias `rename`), `thaw`.
+* **Sandbox ops** — manage the *runtime*: `stop`, `clean`, `destroy`.
+* **Bridge ops** — cross the two: `launch` (spec → sandbox), `snap`/`freeze` (sandbox → spec).
+* **Query ops** — `list`, `stat`, `version` (alias `info`), `logs`.
 
 (That split is why `remove` deletes a spec while `destroy` only drops its sandbox — and why
 `snap`/`freeze` are *bridge* ops: they read a sandbox and write a spec, the inverse of `launch`.)
+
+### *Workflows*
+
+Those operators compose into a handful of everyday flows (all via the `vsterm` CLI):
+
+- **Set up once** — `vsterm bootstrap` fetches the managed VS Code + tooling into `~/.vsterm`,
+  then `vsterm base` builds and launches a shipped spec.
+- **Make your own spec** — `vsterm copy base work` (or `vsterm create work`), edit its
+  `specs/work.json` (`cwd`, `theme`, `terminals_per_quad`, `automation`, …), then `vsterm work`.
+- **Capture a layout you like** — launch it, drag panes / rename tabs, then `vsterm snap work`
+  freezes the *current* arrangement into a reproducible recipe — it reboots to exactly that.
+- **…or let edits stick** — `vsterm thaw work` flips the spec to *persist* (thawed): your
+  hand-tuned layout is restored each launch instead of rebuilt. (frozen = identical every launch;
+  thawed = mutable & sticky — see *frozen vs thawed*.)
+- **Run it** — `vsterm <name>` launches, or focuses the window if it's already up;
+  `vsterm restart <name>` and `vsterm stop [name]` do the obvious. `vsterm list` / `vsterm stat`
+  show what exists and what's running.
+- **Automate** — a spec's `automation` map (plus `automation_bar`) gives named tabs startup
+  commands and an activity-bar menu that creates them on click — see *Name-based automation*.
+- **Tidy up** — `vsterm clean` prunes caches; `vsterm destroy <name>` drops just the sandbox
+  (keeps the spec); `vsterm remove <name>` deletes the spec outright; `vsterm version <name>`
+  prints diagnostics.
 
 ---------------------------
 
@@ -88,7 +90,7 @@ vsterm base        # build + launch a spec
 
 Notes:
 - Everything lives under `~/.vsterm` (override `$VSTERM_HOME`): `runtime/` (the materialized tree +
-  the managed `vendor/code`), `extensions/`, and the per-spec sandboxes `~/.vsterm.<name>`. Upgrading
+  the managed `vendor/code`), `extensions/`, and the per-spec sandboxes `~/.vsterm/sandboxes/<name>`. Upgrading
   the package re-materializes `runtime/`; `vendor/` and other downloads are preserved.
 - Requires Python ≥ 3.8 and `code` on `PATH` (see **Requirements**); `rich`/`json5` install automatically.
 
@@ -119,31 +121,30 @@ Notes:
 
 ## Usage
 
+The `vsterm` CLI is the front end — run it with no args to list every command, grouped:
+
 ```bash
-make                  # list targets
-make list             # list known specs
-make stat             # status of ALL specs (state/layout/sandbox/running)
-make stat/<name>      # detailed status of one spec
-make build            # regenerate workspaces/ from specs/*.json
-make hka              # bootstrap + launch the hka spec   (== make launch/hka)
-make launch/<name>    # launch any spec
-make stop/<name>      # stop just that spec's instance (clean)
-make stop             # stop ALL managed instances
-make clean/<name>     # prune that sandbox's regenerable caches
-make destroy/<name>   # remove only the SANDBOX (definition kept; rebuilt next launch)
-make remove/<name>    # delete the spec DEFINITION (entry+workspace+sandbox); alias rm/<name>
-make info/<name>      # diagnostics for a sandbox
-make extensions       # install extensions.txt into ~/.vsterm/extensions
-make init             # one-shot setup: venv, then `vsterm bootstrap` (tooling under ~/.vsterm)
+vsterm                 # help: all commands
+vsterm list            # known specs (alias: ls)
+vsterm stat [name]     # status — state/layout/sandbox/running (all specs if no name)
+vsterm build           # regenerate workspaces from specs/*.json
+vsterm <name>          # bootstrap + launch a spec  (== vsterm launch <name>)
+vsterm restart <name>  # stop, then launch again
+vsterm stop [name]     # stop one spec's instance — or all if no name
+vsterm clean [name]    # prune a sandbox's regenerable caches (all if no name)
+vsterm destroy <name>  # drop only the SANDBOX (definition kept; rebuilt next launch)
+vsterm remove <name>   # delete the spec DEFINITION (entry+workspace+sandbox; alias: rm)
+vsterm version [name]  # version + diagnostics  (--json for machine output)
+vsterm bootstrap       # (re)fetch the managed tooling under ~/.vsterm
+vsterm extensions      # install extensions.txt into ~/.vsterm/extensions
 ```
 
-> Setup is moving to a Python `vsterm bootstrap` (process-compose, managed VS Code, Nerd Font,
-> shared extensions) so vsterm trends toward a pip-installed tool with regenerable shared state
-> under `~/.vsterm` (override `$VSTERM_HOME`) rather than inside the checkout. `make init` runs the
-> venv install, then delegates to `vsterm bootstrap`.
+> Working from a clone? `make <target>` mirrors these — `make list`, `make <name>`,
+> `make stop/<name>`, `make stat/<name>`, `make snap/<src>` … — and adds dev targets
+> (`make init`, `make test`, `make release`). The CLI and the Makefile drive the same machinery.
 
 ### How a launch works (`bin/launch <name>`)
-1. `sandbox = ~/.vsterm.<name>`; **symlink** shared config from `vsterm/User/` into it.
+1. `sandbox = ~/.vsterm/sandboxes/<name>` (legacy `~/.vsterm.<name>` honored until migrated); **symlink** shared config from `vsterm/User/` into it.
 2. ensure the spec's terminal `cwd` exists.
 3. `reset-state` (surgical layout wipe) + `seed-state` (hide Accounts).
 4. `exec code --user-data-dir=<sandbox> --extensions-dir=~/.vsterm/extensions <--disable-extension …> workspaces/<name>.code-workspace`.
@@ -159,7 +160,7 @@ a second copy of the same spec — use a separate spec (or a future `@N` suffix)
 
 Each spec is its own file `specs/<name>.json`, **JSON5** — `//` and `/* */` comments and trailing
 commas are allowed. `specs/defaults.json` holds window-global settings (e.g. `useFolder`); the
-shipped `base`/`notebook`/`rolling` are git-tracked, and any other spec file is personal/"site"
+shipped `base`/`notebook` are git-tracked, and any other spec file is personal/"site"
 data, git-ignored by default. Fields: `name`, `out`, `cwd`, and a `layout` (`cwd` may use
 `$HOME`/`$USER`/`~` — it's resolved to an absolute path when the workspace is generated):
 - **`grid`** (default): 2×2 editor grid, `terminals_per_quad` terminals per quadrant.
@@ -177,6 +178,29 @@ apart. All specs default to a teal title bar (`#0e4a4a`); override per-spec with
 with the shared terminal colors rather than replacing them. (The title keeps `${rootName}`
 at the end so the launch focus-matcher still works.)
 
+### Themes
+
+`"theme": "<name>"` paints a window from a per-spec palette via `workbench.colorCustomizations`
+(workspace-scoped — it themes that window alone, your global VS Code theme is untouched). Bundled
+themes are full workbench palettes (editor / tabs / sidebar + a complete ANSI terminal) that also
+recolor the four editor-group **quadrant** accents (the one per-cell color that has to be CSS — see
+`vsterm/themes.py` + `User/vsterm.css`):
+
+- **`nord`** (alias `nordic`), **`dracula`**, **`tokyo-night`** (alias `tokyonight`), **`matrix`**
+  (alias `green`) — full palettes;
+- **`amber`** — accent-only (just the four quadrant tints + title bar).
+
+Add one by dropping a `name → colorCustomizations` dict into `vsterm/themes.py:THEMES` — reuse a
+canonical upstream palette (e.g. Dracula's, embedded verbatim) and add only the vsterm-specific layer.
+
+| `theme: "dracula"` | `theme: "tokyo-night"` |
+|:---:|:---:|
+| ![dracula theme demo](docs/img/dracula-demo.png) | ![tokyo-night theme demo](docs/img/tokyo-night-demo.png) |
+
+Each is the canonical upstream palette (full workbench + ANSI terminal) over vsterm's 2×2 grid, with
+cool quadrant accents and a matching prompt. Reproduce by setting the `theme` (and an accent-matched
+prompt) on any spec — these shots are `qa` with a Dracula / Tokyo Night starship skin.
+
 **`persist: true`** opts a spec out of the boot+wipe model while still giving it a starting
 layout: on **first launch** the boot **seeds** the layout from its recipe (so give a persist
 spec a `layout`/`terminals_per_quad` too); after that, `bin/launch` serves a **boot-stripped**
@@ -191,39 +215,51 @@ Two states describe how a spec treats its layout:
 - **thawed** = `persist: true` — the layout is mutable and **sticks** across launches.
 - **frozen** = non-persist — the layout **reverts** to its recipe on every launch.
 
-These operators — spec ops (`copy`, `move`, `thaw`) and the sandbox→spec **bridge** ops
-(`snap`, `freeze`) — are make targets that split on `/` and call `bin/spec-op`; each
-regenerates workspaces afterward:
+These transition verbs — spec ops (`copy`, `move`, `thaw`) and the sandbox→spec **bridge**
+ops (`snap`, `freeze`) — each regenerate workspaces afterward. `snap`/`freeze`/`thaw` take an
+**optional** second argument: omit it to convert **in place**, or give a `<dest>` to leave the
+source untouched and write a new spec.
 
 ```bash
-make copy/<src>/<dest>        # duplicate the DEFINITION (stored layout; no capture, no stop)
-make move/<src>/<dest>        # rename (entry + sandbox + workspace); alias: rename/<src>/<dest>
-make snap/<src>[/<dest>]      # capture <src>'s CURRENT live layout -> frozen (refresh, or to <dest>)
-make freeze/<src>[/<dest>]    # thawed -> frozen transition (errors if already frozen)
-make thaw/<src>[/<dest>]      # frozen -> thawed: turn on persist (keeps layout as the seed)
+vsterm copy <src> <dest>      # duplicate the DEFINITION (stored layout; no capture, no stop)
+vsterm move <src> <dest>      # rename (entry + sandbox + workspace); alias: rename
+vsterm snap <src> [dest]      # capture <src>'s CURRENT live layout -> frozen (refresh, or to <dest>)
+vsterm freeze <src> [dest]    # thawed -> frozen transition (errors if already frozen)
+vsterm thaw <src> [dest]      # frozen -> thawed: turn on persist (keeps layout as the seed)
 ```
 
-`snap`/`freeze`/`thaw` take an **optional** second argument: omit it to convert **in place**, or
-give a `<dest>` to leave the source untouched and write a new spec. Rules:
-- `copy`: errors if `<src>` is missing (→ `make create/<src>`) or `<dest>` exists (→ `make remove/<dest>`).
+> Each maps to a `make <verb>/<src>[/<dest>]` target on a clone (the plain primitive); the
+> `vsterm` forms of `thaw`/`snap` add the smart in-place behavior below.
+
+> **Smart in-place `vsterm thaw <name>`** does the whole dance so your on-screen arrangement just
+> sticks: `snap` the live layout (soft-stops it) → flip persist → relaunch — no manual restart, and
+> the current window becomes the persisted baseline (re-running on an already-thawed spec re-baselines
+> to the current layout). A stopped spec or a new `<dest>` just flips persist. Opt out with
+> `--no-capture` (keep the stored recipe) or `--no-launch` (capture + persist, you relaunch).
+
+> **Smart `vsterm snap <src> [dest]`** likewise **launches the result** after capturing a *live*
+> `<src>` (soft-stopped to flush the layout) — relaunching `<src>` in place, or opening the new
+> `<dest>` for a fork. `--no-launch` skips that; `--force` captures the on-disk layout without
+> stopping; a snap of a stopped spec is a quiet recipe refresh (no launch).
+
+Per-verb rules:
+- `copy`: errors if `<src>` is missing (→ `vsterm create <src>`) or `<dest>` exists (→ `vsterm remove <dest>`).
   **`copy` does not capture** — it duplicates the *stored* `editorLayout`. To clone a window's
   *current* arrangement use `snap`.
 - `move`: same create/remove errors; renames the entry **in place**, relocates the sandbox
-  `~/.vsterm.<src>` → `…-<dest>`, and drops the stale `<src>` workspace. The source must
+  `<src>` → `<dest>` (under `~/.vsterm/sandboxes/`), and drops the stale `<src>` workspace. The source must
   be stopped (its sandbox is moved). A persist layout is keyed to the workspace path, which
   changes on rename, so the moved sandbox is marked to **re-seed** on next launch.
 - `snap`: **soft-stops** a running `<src>` (flushing its current on-screen layout to disk) and
   captures it into a `layout:"captured"` recipe — works on **any** state (frozen or thawed),
-  in place (refresh the snapshot) or to a new `<dest>`. `FORCE=1` captures the on-disk state
+  in place (refresh the snapshot) or to a new `<dest>`. `--force` captures the on-disk state
   without stopping. This is how you re-snapshot a frozen spec after rearranging it.
 - `freeze`: the thawed→frozen **transition** — errors if `<src>` is already frozen (use `snap`
   to re-capture a frozen one).
 - `thaw`: errors if `<src>` is **already thawed**.
 
-The full lifecycle: **`create`** adds a spec definition and **`remove`** (alias `rm`) deletes
-it (entry + generated workspace + sandbox) — they're inverses. **`destroy`** is different: it
-removes only the *sandbox* (the disposable instance) and **keeps** the definition, so the spec
-rebuilds on next launch. To free a name (so `copy`/`move` can reuse it), use `remove`, not `destroy`.
+(To free a name so `copy`/`move` can reuse it, use `remove`, not `destroy` — `destroy` keeps
+the definition; see the Concepts split above.)
 
 **`freeze` and `snap`** both read `<src>`'s editor layout (the `serializedGrid` in its sandbox
 `state.vscdb`), convert it to a `layout:"captured"` recipe (`editorLayout` + per-group terminal
@@ -234,12 +270,12 @@ re-capture verb. Captured tab names are restored on boot via `renameWithArg`, so
 the ordinary boot+wipe and **never replays opaque binary state at runtime**.
 
 ```bash
-make freeze/cmk/cmkX   # auto-stops cmk to flush its layout, then captures it -> frozen 'cmkX'
-make cmkX              # boots that exact arrangement; edits revert next launch
+vsterm freeze cmk cmkX   # auto-stops cmk to flush its layout, then captures it -> frozen 'cmkX'
+vsterm cmkX              # boots that exact arrangement; edits revert next launch
 ```
 
 Caveats: `freeze` **auto-stops a running source** first so its layout is flushed to disk (pass
-`FORCE=1` to skip that and capture the current on-disk state instead). Group order/name
+`--force` to skip that and capture the current on-disk state instead). Group order/name
 placement is a best-effort depth-first match of how VS Code
 numbers groups — if a terminal lands in the wrong pane, re-`freeze` after re-arranging. The
 `serializedGrid` is a VS Code-internal format; capture validates it and errors cleanly rather
@@ -378,42 +414,63 @@ to recreate. (Shell history is already OS-shared via `~/.bash_history`.)
 ## Per-project process management
 
 vsterm adopts **[process-compose](https://github.com/F1bonacc1/process-compose)** as its
-per-project process manager — a single Go binary that runs a project's process set in the
-**foreground** (no daemon), driven by a file-based **`process-compose.yaml`**, with
-`depends_on` ordering, health checks, and a TUI. `make init` installs it if missing
-(`bin/install-process-compose`, fetched on demand to `~/.local/bin`; never vendored — set
-`PC_BINDIR`/`PC_VERSION` to override). Run `make process-compose` to install it standalone.
+per-project process manager — a single Go binary that runs a project's process set driven by a
+file-based **`process-compose.yaml`**, with `depends_on` ordering, health checks, and a TUI.
+`make init` installs it if missing (`bin/install-process-compose`, fetched on demand to
+`~/.local/bin`; never vendored — set `PC_BINDIR`/`PC_VERSION` to override). Run `make
+process-compose` to install it standalone.
 
-Because a spec's `cwd` is its per-project "home", process-compose finds that project's
-`process-compose.yaml` automatically. There are two ways to boot a project's stack:
+Rather than running it raw in a terminal, vsterm owns process-compose as a **managed,
+lifecycle-aware service** through the **`vsterm pc`** command. Per project (≈ the dir holding
+`process-compose.yaml`) it runs **one detached, headless server** over a **unix socket** under
+`~/.vsterm/pc/`, so:
+- **no port collision** — each project gets its own UDS (`~/.vsterm/pc/<hash(dir)>.sock`), not the
+  shared TCP **8080** that `--no-server` existed only to dodge;
+- **remotely controllable** — `attach` (TUI), `down` (graceful teardown), `list`, `status` all
+  reach the running stack from any terminal, unlike `--no-server`;
+- **survives reloads** — the server is detached from the window's process tree, so a Reload or
+  relaunch re-attaches the live stack instead of restarting it (and the reaper won't kill it);
+- **clean teardown** — `down` is process-compose's own graceful shutdown of the supervised tree
+  (it owns its children), so no orphans. `vsterm stop` runs it automatically (see below).
 
-**1. The `automation`-tab convention (zero config).** **Whenever** a terminal tab
-**named `automation`** appears (case-insensitive — `Automation`, `AUTOMATION` all match) — at
-startup or any time later — the `vsterm-automation` extension starts the stack in that tab with
-`process-compose --no-server up`. This is one entry in the global **`vsterm.conventions`** map
-(tab name → commands, matched case-insensitively), shipped as a **default** in the extension's
-`package.json` — so it's config, not hardcoded, and applies to every spec. The other default is
-**`robot` → `claude`** (a tab named `robot` launches Claude Code). Each convention runs **once
-per matching tab** and **re-arms when that tab closes** (close the `automation` tab — which kills
-the foreground `up` — and open a new one → it runs again); the tab does **not** have to exist at
-startup. No `automation` map entry needed — detection is purely by tab name. Override or extend
-the map in any workspace's settings, and re-run it manually with **vsterm: Re-run tab
-conventions** (`vsterm.runConventions`).
+```text
+vsterm pc up       # ensure the project's server is up (detached), then attach its TUI
+vsterm pc attach   # re-attach the TUI to the already-running server
+vsterm pc down     # graceful teardown + clean up the socket/sidecar
+vsterm pc list     # all managed servers and whether each is live
+vsterm pc status   # process list for this project's stack
+```
 
-> **Port isolation:** process-compose's control server defaults to TCP **8080**
-> (`--port`/`PC_PORT_NUM`), so several specs running stacks at once would collide. The
-> convention sidesteps that with **`--no-server`** — no control server, so nothing binds a
-> port. Trade-off: there's no remote control surface (`process-compose attach`/`process list`/
-> `down` from another terminal); the in-tab TUI is the control surface, and closing the tab
-> stops the stack. If you want the HTTP API for a project, run it yourself with an explicit
-> `--port`/`PC_PORT_NUM`.
+Everything is **driven by your cwd + the file** — `vsterm pc` walks **up** from the current
+directory to the nearest `process-compose.yaml`/`.yml` and derives the server address from that
+dir, so any terminal anywhere inside the project hits the same server with no port, name, or
+registry to maintain. Two specs on the same project share one server. `vsterm pc up` from a dir
+with no `process-compose.yaml` is a quiet no-op.
 
-**2. Explicit command in a named tab** via the `automation` map (the tab's `cwd` is the
+**Lifecycle is hybrid.** The detached server outlives Reload/relaunch (re-attach, no churn).
+`vsterm stop <spec>` runs `pc down` for that spec's project **only if no other running spec
+shares it**; `vsterm restart` = down + re-up (a fresh stack). `vsterm doctor` flags a stale
+server record (sidecar present, server dead) and `--fix` clears it.
+
+Three equivalent ways to fire `vsterm pc up` — the `automation` key is **optional**, just an
+auto-trigger:
+
+**1. Manually** — a terminal in the project → `vsterm pc up`. Zero spec config; works in any spec.
+
+**2. The `automation`-tab convention (zero config).** Whenever a terminal tab **named
+`automation`** appears (case-insensitive, at startup or later), the `vsterm-automation` extension
+runs `vsterm pc up` in it. This is one entry in the global **`vsterm.conventions`** map (tab name →
+commands), shipped as a **default** in the extension's `package.json` — so it's config, applied to
+every spec (the other default is **`robot` → `claude`**). Each convention runs **once per matching
+tab** and **re-arms when that tab closes**; detection is purely by tab name. Override/extend it in
+any workspace's settings, and re-run with **vsterm: Re-run tab conventions** (`vsterm.runConventions`).
+
+**3. Explicit command in a named tab** via the per-spec `automation` map (the tab's `cwd` is the
 spec `cwd`):
 
 ```jsonc
 { "name": "myproj", "persist": true, "cwd": "/home/matt/code/myproj",
-  "automation": { "svc": ["process-compose up"] } }
+  "automation": { "svc": ["vsterm pc up"] } }
 ```
 
 ## Requirements

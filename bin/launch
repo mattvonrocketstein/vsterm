@@ -2,7 +2,7 @@
 # Bootstrap + launch a spec in its OWN sandbox (separate VS Code instance).
 # Usage: launch <name> [extra code args...]
 #
-#   sandbox        = ~/.vsterm.<name>   (the --user-data-dir)
+#   sandbox        = ~/.vsterm/sandboxes/<name>   (the --user-data-dir; legacy ~/.vsterm.<name> too)
 #   shared config  = symlinked from vsterm/User    (single source of truth)
 #   shared exts    = ~/.vsterm/extensions          (--extensions-dir; override $VSTERM_HOME)
 #
@@ -33,7 +33,10 @@ ws_rel="$("$PY" "$VSTERM/bin/build-specs" --out "$V")"
 WS_SRC="$VSTERM/$ws_rel"
 [ -f "$WS_SRC" ] || { say bad "launch: $WS_SRC missing — run 'make build'" >&2; exit 1; }
 
-SANDBOX="$HOME/.vsterm.$V"
+# sandbox = ~/.vsterm/sandboxes/<name> (honors $VSTERM_HOME); fall back to a legacy ~/.vsterm.<name>
+# while it exists, so a running/not-yet-migrated instance keeps working (mirrors vsterm.paths.sandbox).
+SANDBOX="${VSTERM_HOME:-$HOME/.vsterm}/sandboxes/$V"
+[ -d "$SANDBOX" ] || { [ -d "$HOME/.vsterm.$V" ] && SANDBOX="$HOME/.vsterm.$V"; }
 EXTDIR="${VSTERM_HOME:-$HOME/.vsterm}/extensions"   # shared install moved out of the repo
 
 # Use the vsterm-managed VS Code (a private, CSS-patched copy shared by all specs; see
@@ -203,6 +206,16 @@ fi
 say good "launch: starting '$V' → $SANDBOX"
 # User/vsterm-prompt.bash locates the vendored prompt binary via this; terminals inherit it.
 export VSTERM_ROOT="$VSTERM"
+# make `vsterm` reachable in the spec's terminals — e.g. for `vsterm pc up` — WITHOUT relying on a
+# venv being activated. The stable `~/.vsterm/bin/vsterm` shim (written by `vsterm launch`/`bootstrap`,
+# execs the right interpreter via `-m vsterm`) is the primary path; the venv bin dir is a fallback for
+# other venv tools. Prepend venv first, then the home bin dir, so the shim wins.
+case "$PY" in
+  */*) pybin="$(cd "$(dirname "$PY")" 2>/dev/null && pwd)"
+       case ":$PATH:" in *":$pybin:"*) ;; *) [ -n "${pybin:-}" ] && export PATH="$pybin:$PATH" ;; esac ;;
+esac
+vsterm_bin="${VSTERM_HOME:-$HOME/.vsterm}/bin"
+case ":$PATH:" in *":$vsterm_bin:"*) ;; *) export PATH="$vsterm_bin:$PATH" ;; esac
 exec "$CODE" \
   --user-data-dir="$SANDBOX" \
   --extensions-dir="$EXTDIR" \

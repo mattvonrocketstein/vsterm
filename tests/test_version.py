@@ -12,7 +12,7 @@ def test_collect_returns_serializable_structured_data():
                 "hardware", "extensions_installed", "extensions_declared", "sizes"):
         assert key in data
     assert data["spec"] == "zz_no_such_spec"
-    assert data["sandbox"].endswith("/.vsterm.zz_no_such_spec")
+    assert data["sandbox"].endswith("/sandboxes/zz_no_such_spec")  # new ~/.vsterm/sandboxes location
     assert data["sandbox_exists"] is False and data["running"] is False
     assert isinstance(data["extensions_installed"], list)
     json.loads(json.dumps(data))  # JSON-serializable (what --json emits)

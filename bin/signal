@@ -1,83 +1,8 @@
 #!/usr/bin/env bash
-# Send a SIGNAL to a running spec (or all running specs) via the vsterm-automation
-# extension's URI handler — a generic "poke a live window from outside" channel.
-#
-# Usage:
-#   signal <spec> <name> [k=v ...]     -> one spec's window
-#   signal --all <name> [k=v ...]      -> every running ~/.vsterm.* sandbox
-#
-# Examples:
-#   signal myspec reload-css                       # re-patch User/vsterm.css + reload window
-#   signal --all  reload-css                       # ...for every running spec
-#   signal myspec command id=workbench.action.reloadWindow
-#   signal myspec command id=vsterm.focusTerminal arg=robot
-#
-# The signal NAME is the URI path; k=v pairs become the query string. Routing is by
-# --user-data-dir, so the deep link reaches exactly that spec's instance. Signals are
-# defined in extension/extension.js (the `signals` registry). A window must be running
-# (the extension activates on startup / onUri) for the poke to land.
+# Send a signal to a running spec via the vsterm-automation extension's URI handler.
+# Thin wrapper over vsterm.signal (logic + docs live in vsterm/signal.py).
+# Usage: signal <spec> <name> [k=v ...]   |   signal --all <name> [k=v ...]
 set -euo pipefail
-
 VSTERM="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-
-PY="${VSTERM_PYTHON:-$VSTERM/.venv/bin/python}"
-say() {
-  local style="$1"; shift
-  if [ -x "$PY" ]; then PYTHONPATH="$VSTERM" "$PY" -m vsterm.console "$style" "$*"
-  else printf '%s\n' "$*"; fi
-}
-
-AUTHORITY="vsterm.vsterm-automation"   # publisher.name — routes the URI to our extension
-
-CODE="$("$VSTERM/bin/managed-code" path 2>/dev/null || true)"
-[ -n "$CODE" ] || { say bad "signal: managed VS Code not set up — run 'make code'" >&2; exit 1; }
-
-# urlencode a single query value (spaces, &, =, etc.) via python's stdlib.
-urlenc() { "${PY}" -c 'import sys,urllib.parse as u; print(u.quote(sys.argv[1], safe=""))' "$1" 2>/dev/null \
-            || python3 -c 'import sys,urllib.parse as u; print(u.quote(sys.argv[1], safe=""))' "$1"; }
-
-# Build "vscode://<authority>/<name>?k=v&k=v" from a signal name + remaining k=v args.
-build_uri() {
-  local name="$1"; shift
-  local uri="vscode://$AUTHORITY/$name" sep="?"
-  for kv in "$@"; do
-    local k="${kv%%=*}" v="${kv#*=}"
-    [ "$k" = "$kv" ] && { say bad "signal: bad arg '$kv' (want k=v)" >&2; exit 1; }
-    uri="$uri$sep$k=$(urlenc "$v")"; sep="&"
-  done
-  printf '%s' "$uri"
-}
-
-# Fire the deep link at one sandbox (no-op-ish if nothing is running there: --open-url on a
-# dead data-dir would spawn a new instance, so we gate on a live code.lock first).
-poke() {
-  local name="$1" uri="$2"
-  local sandbox="$HOME/.vsterm.$name"
-  local rp; rp="$(cat "$sandbox/code.lock" 2>/dev/null || true)"
-  if [ -z "$rp" ] || ! kill -0 "$rp" 2>/dev/null; then
-    say warn "signal: '$name' not running — skipping"; return 1
-  fi
-  "$CODE" --user-data-dir="$sandbox" --open-url "$uri" >/dev/null 2>&1
-  say good "signal: '$name' <- $uri"
-}
-
-case "${1:-}" in
-  ""|-h|--help) sed -n '2,18p' "$0"; exit 0 ;;
-  --all)
-    shift
-    NAME="${1:?usage: signal --all <name> [k=v ...]}"; shift || true
-    URI="$(build_uri "$NAME" "$@")"
-    any=1
-    for d in "$HOME"/.vsterm.*; do
-      [ -d "$d" ] || continue
-      poke "${d##*/.vsterm.}" "$URI" && any=0 || true
-    done
-    [ "$any" = 0 ] || { say warn "signal: no running specs"; exit 1; }
-    ;;
-  *)
-    SPEC="$1"; shift
-    NAME="${1:?usage: signal <spec> <name> [k=v ...]}"; shift || true
-    URI="$(build_uri "$NAME" "$@")"
-    poke "$SPEC" "$URI"
-    ;;
-esac
+PY="${VSTERM_PYTHON:-$VSTERM/.venv/bin/python}"; [ -x "$PY" ] || PY=python3
+exec env PYTHONPATH="$VSTERM" "$PY" -m vsterm.signal "$@"

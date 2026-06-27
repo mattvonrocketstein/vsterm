@@ -1,6 +1,7 @@
 {
     "editor.fontSize": 17,
-    "window.title": "${profileName}${separator}${dirty}${activeEditorShort}${separator}${rootName}",
+    // ${rootNameShort} (not ${rootName}) drops the trailing " (Workspace)" suffix
+    "window.title": "${profileName}${separator}${dirty}${activeEditorShort}${separator}${rootNameShort}",
     // custom title bar so per-spec titleBar color customizations actually render
     "window.titleBarStyle": "custom",
     // --- declutter the title bar ---
@@ -114,6 +115,10 @@
     "task.allowAutomaticTasks": "on",
     // no workspace-trust gate (otherwise tasks/terminals are blocked on first open)
     "security.workspace.trust.enabled": false,
+    // pre-trust the vsterm-automation extension to handle vscode:// deep links (the `signal`
+    // channel — reload-css, command, …), so a signal never pops "Allow 'vsterm automation' to
+    // open this URI?". Must match the extension identifier <publisher>.<name>.
+    "extensions.confirmedUriHandlerExtensionIds": ["vsterm.vsterm-automation"],
     // no update or recommendation popups
     "update.mode": "none",
     "update.showReleaseNotes": false,

@@ -2,13 +2,13 @@
 import os
 import subprocess
 
-from vsterm import ops
+from vsterm import ops, paths
 from vsterm.config import expand_cwd
 from vsterm.layout import label as layout_label
 
 
 def sandbox_path(name):
-    return os.path.expanduser(f"~/.vsterm.{name}")
+    return str(paths.sandbox(name))
 
 
 def running_pid(sandbox):
