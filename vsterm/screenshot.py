@@ -41,7 +41,7 @@ def _select_window(udd, candidates):
 
 
 def capture(name, out=None):
-    out = out or os.path.join(str(paths.repo_root()), "scratch", f"{name}.png")
+    out = out or str(paths.scratch_dir() / f"{name}.png")  # ~/.vsterm/scratch — out of the repo tree
     os.environ.setdefault("DISPLAY", ":0")
     for tool, what in (("xdotool", "xdotool"), ("import", "ImageMagick's `import`")):
         if shutil.which(tool) is None:

@@ -89,7 +89,8 @@
     "terminal.integrated.cwd": "/home/matt/code",
     // custom terminal/editor-group CSS (User/vsterm.css) is INLINED into the vsterm-managed
     // VS Code's workbench.html by bin/managed-code — no extension, no global patch, no
-    // per-window "Enable Custom CSS" step. Set it up once with `make code`.
+    // per-window "Enable Custom CSS" step. Set it up once with `vsterm bootstrap`. Edits restyle
+    // LIVE (no window reload, so terminals aren't restarted); see vsterm.cssAutoReload.
     "terminal.integrated.tabs.enabled": true,
     "terminal.integrated.tabs.title": "${process}${separator}${cwdFolder}",
     "terminal.integrated.defaultLocation": "view",

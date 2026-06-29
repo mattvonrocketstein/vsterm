@@ -137,13 +137,27 @@
         transparent calc(50% + 1px));
 }
 
-/* --- larger / bolder editor-group tab titles -------------------------------
+/* --- larger / bolder / brighter editor-group tab titles --------------------
    The tab label is the .tab-label anchor wrapping a .monaco-icon-label; bumping
    font-size there cascades to the .label-name text. Scoped under the editor
-   group title bar so terminal-view tabs and the title bar are untouched. */
+   group title bar so terminal-view tabs and the title bar are untouched.
+   filter:brightness lifts the themed tab foreground 33% so labels read clearly. */
 .monaco-workbench .editor-group-container > .title .tabs-container > .tab .tab-label {
-    font-size: 1.15em;
+    font-size: 1.3em;             /* 1.3x */
     font-weight: 600;
+    filter: brightness(1.33);     /* 33% brighter than the themed tab foreground */
+}
+
+/* the SELECTED tab in each group gets a larger name still (1.5x); higher selector
+   specificity (.tab.active) overrides the 1.3x above, keeping weight + brightness. */
+.monaco-workbench .editor-group-container > .title .tabs-container > .tab.active .tab-label {
+    font-size: 1.5em;
+}
+
+/* breathing room before the tab NAME: 1em left margin on the label text (offsets it from the
+   tab edge / any leading icon). Targets .label-name so only the name shifts, not the icon. */
+.monaco-workbench .editor-group-container > .title .tabs-container > .tab .tab-label .label-name {
+    margin-left: 1em;
 }
 
 /* --- larger / bolder main window title-bar text ----------------------------

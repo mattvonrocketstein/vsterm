@@ -55,6 +55,33 @@ def launch_sidecar(name) -> Path:
     return launches_dir() / f"{name}.json"
 
 
+def user_specs_dir() -> Path:
+    """Out-of-repo home for PERSONAL spec sources: `~/.vsterm/specs` (honors $VSTERM_HOME). A second,
+    higher-precedence spec root merged with the repo's `specs/` (which holds the shipped demos) — so
+    personal specs survive `git clean`, a reclone, or a switch to a pip install. See vsterm.config."""
+    return home() / "specs"
+
+
+def user_workspaces_dir() -> Path:
+    """Where generated `.code-workspace` files for personal (user-dir) specs land: `~/.vsterm/workspaces`.
+    Repo specs keep `<repo>/workspaces`; this keeps personal build output out of the repo tree."""
+    return home() / "workspaces"
+
+
+def scratch_dir() -> Path:
+    """Out-of-repo home for user output artifacts (e.g. `vsterm screenshot` PNGs): `~/.vsterm/scratch`.
+    Keeps captures out of the repo/runtime tree, where they don't belong and could be re-overlaid."""
+    return home() / "scratch"
+
+
+def user_extensions_manifest() -> Path:
+    """The user's out-of-repo extension manifest override: `~/.vsterm/extensions.txt` (honors
+    $VSTERM_HOME). Survives upgrades — unlike the shipped repo/runtime `extensions.txt`, which is
+    re-overlaid on every version bump (it's in the seed). `vsterm extensions freeze` writes here by
+    default so an installed user's set isn't clobbered; reads prefer it over the shipped defaults."""
+    return home() / "extensions.txt"
+
+
 def bin_dir() -> Path:
     """Stable on-PATH dir for the vsterm CLI shims (see write_cli_shims). bin/launch prepends this
     to spec terminals' PATH, so `vsterm …` (e.g. `vsterm pc up`) works there without a venv active."""

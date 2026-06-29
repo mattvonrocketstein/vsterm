@@ -40,7 +40,9 @@ def test_names_and_list_agree():
 
 def test_out_and_cwd_queries():
     v = _specs()[0]
-    assert _bv("--out", v["name"]).strip() == v["out"]
+    # --out is now the ABSOLUTE workspace path (a repo spec resolves under <repo>/workspaces)
+    expect = config.workspace_abspath(ROOT, v, config.find_spec_file(ROOT, v["name"]))
+    assert _bv("--out", v["name"]).strip() == expect
     assert _bv("--cwd", v["name"]).strip() == config.expand_cwd(v["cwd"])  # --cwd resolves $HOME
 
 

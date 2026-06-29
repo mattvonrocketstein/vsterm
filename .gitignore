@@ -12,16 +12,16 @@
 # vsterm-managed VS Code (private patched copy / DOWNLOAD; rebuild with `make code`)
 /vendor/
 
-# per-spec source: one spec per file at specs/<name>.json (JSON5; may be organized into
-# subfolders — discovery recurses and keys on the `name` field). defaults.json (globals) and the
-# shipped base/notebook/rolling are tracked; every other spec file is personal/"site" data,
-# ignored by default. Un-ignore one (add a `!/specs/<name>.json` line) to commit it.
+# per-spec source: one spec per file (JSON5; may be organized into subfolders — discovery recurses
+# and keys on the `name` field). Personal specs now live OUT of the repo at ~/.vsterm/specs (the
+# higher-precedence root; `vsterm create`/`copy` default there). This repo's specs/ is for the
+# git-tracked SHIPPED demos — defaults.json (globals) + base/notebook. The patterns below ignore any
+# stray personal spec left in the repo as a safety net; un-ignore one (`!/specs/<name>.json`) to ship it.
 /specs/*.json
 /specs/**/*.json
 !/specs/defaults.json
 !/specs/base.json
 !/specs/notebook.json
-!/specs/rolling.json
 
 # generated per-spec workspaces (regenerated from specs by `make build` / on launch)
 /workspaces/

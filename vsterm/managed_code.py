@@ -55,6 +55,11 @@ def _js():
     return paths.repo_root() / "User" / "vsterm-hover.js"
 
 
+def _live_css_js():
+    """The renderer applier that hot-swaps CSS live (no window reload) — see User/vsterm-live-css.js."""
+    return paths.repo_root() / "User" / "vsterm-live-css.js"
+
+
 # --- platform + layout detection ---------------------------------------------------------------
 def _detect():
     """(os, arch, platform_token, archive). Raises RuntimeError on an unsupported OS/arch."""
@@ -177,6 +182,8 @@ def _write_atomic(path, data):
 
 _CSS_BLOCK = re.compile(r'\n*<!-- vsterm injected CSS -->\s*<style id="vsterm-css".*?</style>', re.S)
 _JS_BLOCK = re.compile(r'\n*<!-- vsterm injected JS -->\s*<script id="vsterm-js".*?</script>', re.S)
+_LIVECSS_BLOCK = re.compile(
+    r'\n*<!-- vsterm injected live-css -->\s*<script id="vsterm-live-css-js".*?</script>', re.S)
 
 
 def patch_workbench():
@@ -194,17 +201,29 @@ def patch_workbench():
     css_text = css.read_text(encoding="utf-8")
     js = _js()
     js_text = js.read_text(encoding="utf-8") if js.exists() else ""
+    live = _live_css_js()
+    live_text = live.read_text(encoding="utf-8") if live.exists() else ""
     html = _CSS_BLOCK.sub("", html)  # global: remove ALL prior injections, however laid out
     html = _JS_BLOCK.sub("", html)
+    html = _LIVECSS_BLOCK.sub("", html)
     if "</head>" not in html:
         raise RuntimeError("managed-code patch: no </head> in workbench.html")
+    # Inline baseline: correct styling on first paint (and a fallback if the live applier can't run).
     inject = f'\n<!-- vsterm injected CSS -->\n<style id="vsterm-css">\n{css_text}\n</style>\n'
+    # Also serve User/vsterm.css as a same-origin FILE next to workbench.html so the live applier can
+    # fetch it (connect-src 'self') and hot-swap CSS on edit WITHOUT a window reload (no shell restart).
+    _write_atomic(wb.parent / "vsterm.css", css_text)
     if js_text.strip():
         # pane focus-follows-mouse (User/vsterm-hover.js). The workbench CSP is `script-src 'self'`
         # (no 'unsafe-inline'), so an inline <script> is blocked — serve it as a same-origin FILE
         # next to workbench.html and reference it relatively ('self' allows that).
         _write_atomic(wb.parent / "vsterm-hover.js", js_text)
         inject += '<!-- vsterm injected JS -->\n<script id="vsterm-js" src="./vsterm-hover.js"></script>\n'
+    if live_text.strip():
+        # live CSS hot-swap (User/vsterm-live-css.js): same same-origin-script trick as hover.js.
+        _write_atomic(wb.parent / "vsterm-live-css.js", live_text)
+        inject += ('<!-- vsterm injected live-css -->\n'
+                   '<script id="vsterm-live-css-js" src="./vsterm-live-css.js"></script>\n')
     _write_atomic(wb, html.replace("</head>", inject + "</head>", 1))
     try:  # remove ONLY the workbench.html checksum we invalidated; leave the rest intact
         p = json.loads(product.read_text(encoding="utf-8"))

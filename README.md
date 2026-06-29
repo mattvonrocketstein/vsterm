@@ -110,7 +110,7 @@ Notes:
 | `bin/build-specs` | generator: `specs/*.json` → `workspaces/*.code-workspace` |
 | `workspaces/*.code-workspace` | **GENERATED**; each carries its `folderOpen` boot + `cwd` |
 | `User/{settings,keybindings,tasks}.json`, `snippets/` | shared default-profile config (symlinked into each sandbox) |
-| `extensions.txt` / `extensions-disabled.txt` | declared shared extension set / builtins disabled per launch (config, stays in repo) |
+| `extensions.txt` / `extensions-disabled.txt` | **shipped** declared extension set / builtins disabled per launch (repo defaults; a personal `~/.vsterm/extensions.txt` overrides — `vsterm extensions freeze` writes there) |
 | `bin/{launch,stop,reset-state,seed-state,clean,build-specs}` | lifecycle (diagnostics: `vsterm version [--json]`) |
 | `~/.vsterm/{extensions,.cli-udd}/` | **out-of-repo** shared state: installed extensions (`--extensions-dir`) + throwaway CLI user-data-dir. Override root with `$VSTERM_HOME`. Rebuild with `vsterm extensions install`. |
 
@@ -134,7 +134,7 @@ vsterm remove <name>   # delete the spec DEFINITION (entry+workspace+sandbox; al
 vsterm version [name]  # version + diagnostics  (--json for machine output)
 vsterm doctor          # health check  (--fix repairs; --processes sweeps leaked/zombie procs)
 vsterm bootstrap       # (re)fetch the managed tooling under ~/.vsterm
-vsterm extensions      # install extensions.txt into ~/.vsterm/extensions
+vsterm extensions      # install the manifest (personal ~/.vsterm/extensions.txt, else shipped) -> ~/.vsterm/extensions
 ```
 
 > Working from a clone? `make <target>` mirrors these — `make list`, `make <name>`,
@@ -156,17 +156,32 @@ a second copy of the same spec — use a separate spec (or a future `@N` suffix)
 
 ## Specs & layouts
 
-Each spec is its own file `specs/<name>.json`, **JSON5:**  `//` and `/* */` comments and trailing
-commas are allowed. `specs/defaults.json` holds window-global settings (e.g. `useFolder`); the
-shipped `base`/`notebook` are git-tracked, and any other spec file is personal/"site"
-data, git-ignored by default. Fields: `name`, `out`, `cwd`, and a `layout` (`cwd` may use
-`$HOME`/`$USER`/`~` — it's resolved to an absolute path when the workspace is generated):
+Each spec is its own file, **JSON5:**  `//` and `/* */` comments and trailing commas are allowed.
+Fields: `name`, `out`, `cwd`, and a `layout` (`cwd` may use `$HOME`/`$USER`/`~` — it's resolved to an
+absolute path when the workspace is generated):
 - **`grid`** (default): 2×2 editor grid, `terminals_per_quad` terminals per quadrant.
 - **`captured`**: an exact layout (`editorLayout` = a `setEditorLayout` spec + `groups` =
   per-group terminal tab names) **captured from a live instance:**  see *Frozen specs* below.
   You don't hand-write this; `make freeze/<src>` generates it.
 
-Add a spec: add an entry (or `make create/<name>`), `make build`, then `make launch/<name>`.
+### Where specs live (two roots)
+
+Discovery spans **two roots**, in precedence order:
+- **`~/.vsterm/specs/`** (personal — honors `$VSTERM_HOME`) — your specs, **out of the repo** so they
+  survive `git clean`, a reclone, or switching to a pip install. **`vsterm create`/`copy` write here
+  by default.** This is the higher-precedence root.
+- **`<repo>/specs/`** (shipped demos) — the git-tracked `base`/`notebook` + `defaults.json` (globals).
+  `defaults.json` (window-global settings like `useFolder`) is read from the repo root only.
+
+A spec is keyed on its `name` field (not the path), and discovery **recurses subfolders** in either
+root. If the same `name` exists in both roots, the **personal copy wins** (override a demo without
+editing it) — `vsterm doctor` reports such overrides. A personal spec's generated workspace lands in
+**`~/.vsterm/workspaces/`** (repo specs keep `<repo>/workspaces/`); both are regenerable, git-ignored.
+
+Add a personal spec: `vsterm create <name>` (→ `~/.vsterm/specs`), then `vsterm <name>`. Moving an
+existing personal spec out of the repo is just `mv specs/<name>.json ~/.vsterm/specs/` — discovery
+finds it in either place. Maintainers scaffold a *shipped demo* with `vsterm create <name> --repo`
+(or `copy … --repo`), which targets the repo's `specs/`.
 
 **Per-spec identity:** each spec gets a **name label** in the window title
 (`<name> • …`) and a **colored title bar** (`titleBar.*`), so windows are easy to tell
@@ -367,8 +382,13 @@ app and inlines the CSS into *that*:
 - `bin/launch` runs `vendor/code/bin/code` automatically when present (else falls back to the
   system `code`), and **re-applies the CSS patch on every launch** (cheap, idempotent, atomic).
   A brand-new spec needs **no** post-launch step — it inherits the patched app.
-- After editing the CSS, just **relaunch the spec** and reload the window — no `make code`, no
-  re-download. `make code` (and `make init`) only handle the heavy one-time download.
+- After editing `User/vsterm.css`, it **restyles live** — the extension watches the file and the
+  managed workbench hot-swaps the CSS in place, with **no window reload, so your terminals (and
+  whatever's running in them) are never restarted**. (A renderer applier, `User/vsterm-live-css.js`,
+  fetches the same-origin CSS the patch serves next to `workbench.html` and swaps a `<style>` it owns;
+  gated by the `vsterm.cssAutoReload` setting, default on.) The `reload-css` signal / `vsterm.reloadCss`
+  command still do a full window reload — the escape hatch, and the way to apply edits to the injected
+  JS. No `make code`/re-download is involved (those only handle the heavy one-time download).
 
 The system install (`/usr/share/code`, `/Applications/Visual Studio Code.app`) is never read,
 written, or assumed; nothing leaks into non-vsterm windows. The vendored copy is git-ignored and

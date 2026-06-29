@@ -3,7 +3,10 @@ the installed set back to the manifest. The Python home of bin/install-extension
 bin/freeze-extensions.
 
 The installed BINARIES live out of the repo (paths.extensions_dir(), the --extensions-dir shared by
-all specs); the declared MANIFEST (extensions.txt) stays in the repo as version-controlled config.
+all specs). The MANIFEST has two roots, mirroring specs: the user's `~/.vsterm/extensions.txt`
+(out of the repo — survives upgrades; what `freeze` writes by default) takes precedence over the
+SHIPPED `repo/extensions.txt` (version-controlled defaults, re-overlaid on every vsterm upgrade).
+A maintainer updates the shipped defaults with `freeze --repo`.
 """
 import shutil
 import subprocess
@@ -13,9 +16,20 @@ from vsterm import paths
 from vsterm.console import console
 
 
-def manifest_path():
-    """The declared-extensions manifest (extensions.txt) — repo-resident config."""
+def shipped_manifest():
+    """The DECLARED defaults shipped with vsterm (repo/runtime extensions.txt) — re-overlaid on upgrade."""
     return paths.repo_root() / "extensions.txt"
+
+
+def user_manifest():
+    """The user's out-of-repo manifest override (~/.vsterm/extensions.txt) — survives upgrades."""
+    return paths.user_extensions_manifest()
+
+
+def manifest_path():
+    """The EFFECTIVE manifest to READ: the user override if present, else the shipped defaults."""
+    u = user_manifest()
+    return u if u.is_file() else shipped_manifest()
 
 
 def declared():
@@ -77,8 +91,10 @@ def install(force=True):
     return rc
 
 
-def freeze():
-    """Snapshot the installed set back into the manifest (extensions.txt)."""
+def freeze(repo=False):
+    """Snapshot the installed set into the manifest. Default target is the USER manifest
+    (~/.vsterm/extensions.txt) so an installed user's set survives upgrades; `repo=True` writes the
+    SHIPPED repo/extensions.txt instead (for a maintainer committing the defaults)."""
     _migrate_legacy()
     extdir, udd = paths.extensions_dir(), paths.cli_udd()
     paths.ensure(extdir, udd)
@@ -90,9 +106,11 @@ def freeze():
     if out.returncode != 0:
         _say("bad", f"extensions: `code --list-extensions` failed:\n{(out.stderr or '').strip()}")
         return out.returncode
-    manifest_path().write_text(out.stdout)
+    target = shipped_manifest() if repo else user_manifest()
+    paths.ensure(target.parent)
+    target.write_text(out.stdout)
     listed = [ln for ln in out.stdout.splitlines() if ln.strip()]
-    _say("good", f"extensions: froze {len(listed)} -> {manifest_path()}")
+    _say("good", f"extensions: froze {len(listed)} -> {target}")
     for ln in listed:
         console.print(f"  {ln}", highlight=False)
     return 0
@@ -102,12 +120,12 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     op = argv[0] if argv else "install"
     if op in ("-h", "--help"):
-        print("usage: python -m vsterm.extensions {install|freeze|list}")
+        print("usage: python -m vsterm.extensions {install|freeze [--repo]|list}")
         return 0
     if op == "install":
         return install()
     if op == "freeze":
-        return freeze()
+        return freeze(repo="--repo" in argv)
     if op == "list":
         for e in declared():
             print(e)

@@ -13,7 +13,7 @@ import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
-from vsterm.config import load_specs, write_spec, spec_path  # noqa: E402
+from vsterm.config import load_specs, write_spec, spec_path, specs_dir  # noqa: E402
 
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
@@ -32,7 +32,11 @@ def main():
     ap.add_argument("name")
     ap.add_argument("--cwd")
     ap.add_argument("--terms", type=int, default=1)
+    ap.add_argument("--repo", action="store_true",
+                    help="scaffold into the repo's specs/ (a shipped demo) instead of the default "
+                         "personal ~/.vsterm/specs")
     args = ap.parse_args()
+    dest_dir = specs_dir(HERE) if args.repo else None  # None -> personal ~/.vsterm/specs (default)
 
     if not NAME_RE.match(args.name):
         _say("bad", f"create: invalid spec name '{args.name}' (use [A-Za-z0-9._-])")
@@ -45,8 +49,8 @@ def main():
         sys.exit(1)
 
     existing = {v.get("name") for v in load_specs(HERE)["specs"]}
-    if args.name in existing or os.path.exists(spec_path(HERE, args.name)):
-        _say("bad", f"create: spec '{args.name}' already exists — remove it first (make remove/{args.name})")
+    if args.name in existing or os.path.exists(spec_path(HERE, args.name, root=dest_dir)):
+        _say("bad", f"create: spec '{args.name}' already exists — remove it first (vsterm remove {args.name})")
         sys.exit(1)
 
     # portable default ($HOME, not the resolved absolute path) so a new entry is machine-
@@ -59,9 +63,9 @@ def main():
         "cwd": cwd,
     }
 
-    path = write_spec(HERE, args.name, spec)
-    _say("good", f"create: wrote spec '{args.name}' (cwd={cwd}) -> {os.path.relpath(path, HERE)}")
-    _say("info", f"create: run 'make {args.name}' to launch (or edit {os.path.relpath(path, HERE)} for persist/automation)")
+    path = write_spec(HERE, args.name, spec, dest_dir=dest_dir)
+    _say("good", f"create: wrote spec '{args.name}' (cwd={cwd}) -> {path}")
+    _say("info", f"create: run 'vsterm {args.name}' to launch (or edit {path} for persist/automation)")
 
 
 if __name__ == "__main__":

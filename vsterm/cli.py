@@ -469,7 +469,7 @@ def _row(name, syn, desc):
 
 def _print_help():
     console.print("[bold]vsterm[/] — VS Code sandbox manager (operator CLI)")
-    console.print("[muted]usage: vsterm <command> [args…]   ·   mirrors `make help` / `make list`[/]\n")
+    console.print("[muted]usage: vsterm <command> [args…]   ·   run with no args for this grouped list[/]\n")
     for title, rows in GROUPS:
         console.print(f"[bold]{title}:[/]")
         for name, syn, desc, _ in rows:

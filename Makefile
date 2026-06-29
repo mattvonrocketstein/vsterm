@@ -182,12 +182,12 @@ nerd-font: ## install a Nerd Font (~/.local/share/fonts) so prompt glyphs render
 extensions: ## install extensions.txt into the shared extensions dir (~/.vsterm/extensions)
 	@$(PY) -m vsterm.cli extensions install
 
-freeze: ## snapshot installed extensions (~/.vsterm/extensions) into extensions.txt
-	@$(PY) -m vsterm.cli extensions freeze
+freeze: ## snapshot installed extensions into the SHIPPED repo manifest (maintainer; commit the result)
+	@$(PY) -m vsterm.cli extensions freeze --repo
 
 info: info/base ## diagnostics for the base sandbox
 info/%:
 	@$(PY) -m vsterm.cli version $*
 
-screenshot/%: ## capture a running spec's window -> scratch/<name>.png (xdotool + import)
+screenshot/%: ## capture a running spec's window -> ~/.vsterm/scratch/<name>.png (xdotool + import)
 	@$(BIN)/screenshot $*

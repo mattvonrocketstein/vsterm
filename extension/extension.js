@@ -204,26 +204,35 @@ function registerUriHandler(context) {
   );
 }
 
-// Re-inline User/vsterm.css into the managed workbench.html, then reload the window so the
-// renderer re-fetches it. Shared by the reload-css signal and the vsterm.reloadCss command
-// (palette / keybinding / vsterm.events). `managed-code patch` is cheap, idempotent and
-// atomic — safe to run against the live app; it only affects the next document load.
-async function reloadCss() {
+// Re-run `managed-code patch`: refresh the same-origin User/vsterm.css served next to workbench.html
+// (and re-inline the baseline). The injected renderer applier (User/vsterm-live-css.js) fetches that
+// file and hot-swaps the live <style> on its next poll, so CSS edits apply WITHOUT a window reload —
+// terminals (and their running programs) are untouched. Cheap, idempotent, atomic. Returns true on ok.
+async function repatchCss() {
   const bin = path.join(VSTERM_ROOT, "bin", "managed-code");
   try {
     await execFile(bin, ["patch"]);
+    return true;
   } catch (e) {
     vscode.window.showErrorMessage(`vsterm: managed-code patch failed — ${e.message}`);
-    return;
+    return false;
   }
+}
+
+// Re-patch, then RELOAD the window so the renderer re-fetches workbench.html. The blunt escape hatch:
+// it restarts non-persist shells (enablePersistentSessions:false), so it's reserved for the manual
+// `reload-css` signal/command/keybinding/vsterm.events — and is the only way to apply edits to the
+// injected JS (hover / live-css), which can't hot-swap. Auto-on-save uses repatchCss (no reload).
+async function reloadCss() {
+  if (!(await repatchCss())) return;
   await vscode.commands.executeCommand("workbench.action.reloadWindow");
 }
 
-// Watch User/vsterm.css and auto-reload-css on save (gated by vsterm.cssAutoReload). The
-// file lives OUTSIDE the workspace, so we watch it via a base-Uri RelativePattern (supported
-// since VS Code 1.64). Each running spec runs its own extension host watching the same file,
-// so one save reloads every open spec for free. Debounced because a save can fire onDidChange
-// more than once; reloadCss re-patches then reloads, so a stray double-fire is just wasteful.
+// Watch User/vsterm.css and auto-apply on save (gated by vsterm.cssAutoReload). The file lives
+// OUTSIDE the workspace, so we watch it via a base-Uri RelativePattern (supported since VS Code 1.64).
+// Each running spec runs its own extension host watching the same file, so one save restyles every
+// open spec for free. We call repatchCss (NOT reloadCss): the renderer applier picks up the refreshed
+// file live, so shells are never restarted. Debounced because a save can fire onDidChange twice.
 function registerCssWatcher(context) {
   if (!vscode.workspace.getConfiguration("vsterm").get("cssAutoReload")) return;
   const dir = vscode.Uri.file(path.join(VSTERM_ROOT, "User"));
@@ -235,7 +244,7 @@ function registerCssWatcher(context) {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      reloadCss();
+      repatchCss(); // live restyle, no window reload -> no shell restart
     }, 250);
   };
   watcher.onDidChange(trigger);

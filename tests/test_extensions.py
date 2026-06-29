@@ -48,19 +48,55 @@ def test_install_empty_manifest_is_noop(monkeypatch, tmp_path):
     assert called == []  # never invoked `code`
 
 
-def test_freeze_writes_manifest_from_code_output(monkeypatch, tmp_path):
-    monkeypatch.setenv("VSTERM_HOME", str(tmp_path / "home"))
-    man = tmp_path / "extensions.txt"
-    monkeypatch.setattr(extensions, "manifest_path", lambda: man)
+def _fake_list(monkeypatch, stdout):
     monkeypatch.setattr(extensions, "_migrate_legacy", lambda: None)
     monkeypatch.setattr(extensions, "_code_bin", lambda: "FAKE_CODE")
 
     class _R:
-        returncode, stdout, stderr = 0, "a.b\nc.d\n", ""
+        returncode, stderr = 0, ""
 
+    _R.stdout = stdout
     monkeypatch.setattr(extensions.subprocess, "run", lambda *a, **k: _R())
+
+
+def test_freeze_writes_user_manifest_by_default(monkeypatch, tmp_path):
+    # an installed user's freeze must land OUT of the repo (~/.vsterm/extensions.txt), so an upgrade
+    # (which re-overlays the shipped manifest) can't clobber it.
+    monkeypatch.setenv("VSTERM_HOME", str(tmp_path / "home"))
+    _fake_list(monkeypatch, "a.b\nc.d\n")
     assert extensions.freeze() == 0
-    assert man.read_text() == "a.b\nc.d\n"
+    assert extensions.user_manifest().read_text() == "a.b\nc.d\n"
+    assert extensions.declared() == ["a.b", "c.d"]   # read back via the effective (user) manifest
+
+
+def test_freeze_repo_writes_shipped_manifest(monkeypatch, tmp_path):
+    monkeypatch.setenv("VSTERM_HOME", str(tmp_path / "home"))
+    (tmp_path / "repo").mkdir()
+    monkeypatch.setattr(extensions.paths, "repo_root", lambda: tmp_path / "repo")
+    _fake_list(monkeypatch, "x.y\n")
+    assert extensions.freeze(repo=True) == 0
+    assert extensions.shipped_manifest().read_text() == "x.y\n"
+    assert not extensions.user_manifest().exists()   # --repo targets the shipped manifest, not the user one
+
+
+def test_freeze_repo_via_cli_flag(monkeypatch, tmp_path):
+    monkeypatch.setenv("VSTERM_HOME", str(tmp_path / "home"))
+    (tmp_path / "repo").mkdir()
+    monkeypatch.setattr(extensions.paths, "repo_root", lambda: tmp_path / "repo")
+    _fake_list(monkeypatch, "z.z\n")
+    assert extensions.main(["freeze", "--repo"]) == 0
+    assert extensions.shipped_manifest().read_text() == "z.z\n"
+
+
+def test_manifest_read_prefers_user_over_shipped(monkeypatch, tmp_path):
+    monkeypatch.setenv("VSTERM_HOME", str(tmp_path / "home"))
+    (tmp_path / "repo").mkdir()
+    monkeypatch.setattr(extensions.paths, "repo_root", lambda: tmp_path / "repo")
+    extensions.shipped_manifest().write_text("shipped.ext\n")
+    assert extensions.declared() == ["shipped.ext"]        # no user file -> shipped defaults
+    extensions.user_manifest().parent.mkdir(parents=True, exist_ok=True)
+    extensions.user_manifest().write_text("mine.ext\n")
+    assert extensions.declared() == ["mine.ext"]           # user override wins
 
 
 def test_migrate_legacy_moves_repo_dir(monkeypatch, tmp_path):

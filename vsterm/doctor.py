@@ -36,6 +36,15 @@ def _rel(p):
         return str(p)
 
 
+def _in_user_specs(path):
+    """True if a spec file lives in the personal root (~/.vsterm/specs) rather than the repo's specs/."""
+    u = str(paths.user_specs_dir())
+    try:
+        return os.path.commonpath([os.path.abspath(path), u]) == u
+    except ValueError:
+        return False
+
+
 def _load_specs():
     """(specs, bad): parsed (obj, path) pairs, and (path, error) for files that won't parse."""
     from vsterm import config
@@ -82,26 +91,42 @@ def _check_specs(specs, bad):
                            advice="fix the JSON5 (comments + trailing commas OK) or remove the file"))
     if not bad:
         out.append(Finding(OK, f"{len(specs)} spec file(s) parse cleanly"))
+    # A name in BOTH roots is an intentional override (personal ~/.vsterm/specs shadows a repo demo)
+    # — info, not error. The SAME name twice in ONE root is genuinely ambiguous -> error.
     by_name = {}
     for obj, f in specs:
         by_name.setdefault(obj["name"], []).append(f)
+    overrides = []
     for n, fs in by_name.items():
-        if len(fs) > 1:
-            out.append(Finding(ERROR, f"duplicate spec name '{n}' ({len(fs)} files)",
+        roots = ["personal" if _in_user_specs(x) else "repo" for x in fs]
+        if len(fs) > len(set(roots)):  # some root holds the name more than once
+            out.append(Finding(ERROR, f"duplicate spec name '{n}' within one root ({len(fs)} files)",
                                detail=", ".join(_rel(x) for x in fs),
-                               advice="one name per spec — rename or remove the duplicates"))
+                               advice="one name per root — rename or remove the duplicates"))
+        elif len(fs) > 1:  # spans roots -> personal overrides the repo demo
+            overrides.append(n)
+    if overrides:
+        out.append(Finding(OK, f"{len(overrides)} personal spec(s) override a repo demo: "
+                           f"{', '.join(sorted(overrides))}"))
     from vsterm.cli import RESERVED_NAMES
 
+    seen_reserved = set()
     for obj, f in specs:
-        if obj["name"] in RESERVED_NAMES:
+        if obj["name"] in RESERVED_NAMES and obj["name"] not in seen_reserved:
+            seen_reserved.add(obj["name"])  # report a shadowed name once, not per-root copy
             out.append(Finding(ERROR, f"spec '{obj['name']}' shadows a vsterm command", detail=_rel(f),
                                advice=f"rename it (else `vsterm {obj['name']}` runs the command)"))
     return out
 
 
 def _check_workspaces(specs):
+    from vsterm import config
+
     root = paths.repo_root()
-    missing = [obj["name"] for obj, _ in specs if obj.get("out") and not (root / obj["out"]).exists()]
+    here = str(root)
+    # resolve each spec's workspace from its SOURCE root (personal specs -> ~/.vsterm/workspaces)
+    missing = [obj["name"] for obj, src in specs
+               if not os.path.exists(config.workspace_abspath(here, obj, src))]
     if not missing:
         return [Finding(OK, "every spec has a generated workspace")]
 
@@ -269,10 +294,15 @@ _DEEP_CHECKS = (_check_orphan_code_processes, _check_zombies)
 def collect(processes=False):
     """Run every check; return a flat list[Finding] (no repairs applied). `processes` adds the opt-in
     whole-process-table sweeps."""
-    specs, bad = _load_specs()
-    names = {obj["name"] for obj, _ in specs}
-    args = {_check_specs: (specs, bad), _check_workspaces: (specs,),
-            _check_orphan_sandboxes: (names,), _check_optional_tools: (specs,)}
+    raw, bad = _load_specs()  # (obj, src) across BOTH roots, user-root files first
+    eff = {}  # deduped effective set: first (personal) wins a name, matching config.iter_specs
+    for obj, f in raw:
+        eff.setdefault(obj["name"], (obj, f))
+    eff_pairs = sorted(eff.values(), key=lambda t: t[0]["name"])
+    names = set(eff)
+    # _check_specs sees the RAW set (to spot same-root dups + overrides); the rest use the effective set
+    args = {_check_specs: (raw, bad), _check_workspaces: (eff_pairs,),
+            _check_orphan_sandboxes: (names,), _check_optional_tools: (eff_pairs,)}
     out = []
     for check in _CHECKS + (_DEEP_CHECKS if processes else ()):
         try:

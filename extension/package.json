@@ -69,7 +69,7 @@
         "vsterm.cssAutoReload": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Watch `User/vsterm.css` and auto re-patch + reload the window on save (the same action as the `vsterm.reloadCss` command / `reload-css` signal). Turn off to reload only manually via `bin/signal <spec> reload-css` or the command palette."
+          "markdownDescription": "Watch `User/vsterm.css` and restyle **live** on save — the renderer hot-swaps the CSS with **no window reload, so terminals are never restarted**. Turn off to apply edits only manually via the `reload-css` signal / `vsterm.reloadCss` command (which does a full window reload — the escape hatch, also needed for edits to the injected JS)."
         },
         "vsterm.automationBar": {
           "type": "boolean",

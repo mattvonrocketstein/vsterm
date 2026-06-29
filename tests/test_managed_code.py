@@ -19,6 +19,7 @@ def fake_tree(tmp_path, monkeypatch):
     (tmp_path / "User").mkdir()
     (tmp_path / "User" / "vsterm.css").write_text("body { color: tokyo; }")
     (tmp_path / "User" / "vsterm-hover.js").write_text("/* hover */ console.log(1)")
+    (tmp_path / "User" / "vsterm-live-css.js").write_text("/* live-css */ console.log(2)")
     app = tmp_path / "vendor" / "code" / "resources" / "app"
     wbdir = app / "out" / "vs" / "code" / "electron-sandbox" / "workbench"
     wbdir.mkdir(parents=True)
@@ -58,6 +59,10 @@ def test_patch_injects_css_and_js_and_drops_checksum(fake_tree, monkeypatch):
     assert "body { color: tokyo; }" in html
     assert html.count('<script id="vsterm-js"') == 1
     assert (wb.parent / "vsterm-hover.js").read_text().startswith("/* hover */")
+    # live CSS hot-swap: vsterm.css served same-origin next to workbench.html + the applier injected
+    assert (wb.parent / "vsterm.css").read_text() == "body { color: tokyo; }"
+    assert html.count('<script id="vsterm-live-css-js"') == 1
+    assert (wb.parent / "vsterm-live-css.js").read_text().startswith("/* live-css */")
     cs = json.loads(product.read_text())["checksums"]
     assert "vs/code/electron-sandbox/workbench/workbench.html" not in cs  # invalidated one removed
     assert cs["other"] == "keep"                                          # the rest untouched
@@ -72,6 +77,7 @@ def test_patch_is_idempotent(fake_tree, monkeypatch):
     html = wb.read_text()
     assert html.count('id="vsterm-css"') == 1
     assert html.count('id="vsterm-js"') == 1
+    assert html.count('id="vsterm-live-css-js"') == 1   # live-css applier not stacked either
     assert html.count("</head>") == 1
 
 

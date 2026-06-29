@@ -29,9 +29,15 @@ say() {
 }
 
 ws_rel="$("$PY" "$VSTERM/bin/build-specs" --out "$V")"
-[ -n "$ws_rel" ] || { say bad "launch: unknown spec '$V' (see specs/<name>.json)" >&2; exit 1; }
-WS_SRC="$VSTERM/$ws_rel"
-[ -f "$WS_SRC" ] || { say bad "launch: $WS_SRC missing — run 'make build'" >&2; exit 1; }
+[ -n "$ws_rel" ] || { say bad "launch: unknown spec '$V' (see specs/<name>.json or ~/.vsterm/specs/)" >&2; exit 1; }
+# --out is ABSOLUTE for a personal (~/.vsterm/specs) spec — its workspace lives under
+# ~/.vsterm/workspaces; a repo spec's path is also absolute (under $VSTERM/workspaces). Honor an
+# absolute path as-is; treat anything else as repo-relative for backward-compat.
+case "$ws_rel" in
+  /*) WS_SRC="$ws_rel" ;;
+  *)  WS_SRC="$VSTERM/$ws_rel" ;;
+esac
+[ -f "$WS_SRC" ] || { say bad "launch: $WS_SRC missing — run 'vsterm build'" >&2; exit 1; }
 
 # sandbox = ~/.vsterm/sandboxes/<name> (honors $VSTERM_HOME); fall back to a legacy ~/.vsterm.<name>
 # while it exists, so a running/not-yet-migrated instance keeps working (mirrors vsterm.paths.sandbox).
@@ -164,7 +170,7 @@ if [ -n "$pbackend" ]; then
     || say warn "launch: prompt backend '$pbackend' unavailable — terminals fall back to the default prompt"
   # ensure a Nerd Font so the prompt's icon glyphs render (idempotent; HOME font dir, not vendor)
   "$VSTERM/bin/install-nerd-font" >/dev/null 2>&1 \
-    || say warn "launch: Nerd Font not installed — prompt glyphs may show as boxes (run: make nerd-font)"
+    || say warn "launch: Nerd Font not installed — prompt glyphs may show as boxes (run: vsterm bootstrap font)"
 fi
 
 # disable unneeded builtins for a leaner instance (per-launch; never touches global)

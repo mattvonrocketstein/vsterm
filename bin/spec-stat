@@ -43,7 +43,7 @@ def render_one(s, c):
     line("layout:", s["layout"])
     line("cwd:", s["cwd"] + ("" if s["cwd_exists"] else "   (missing!)"),
          None if s["cwd_exists"] else "warn")
-    line("workspace:", (s["workspace"] or "?") + ("" if s["workspace_built"] else "   (not built — make build)"),
+    line("workspace:", (s["workspace"] or "?") + ("" if s["workspace_built"] else "   (not built — vsterm build)"),
          None if s["workspace_built"] else "warn")
     sb = _running_str(s)
     if s["sandbox_present"]:
@@ -89,7 +89,7 @@ def main():
         return
     v = next((x for x in specs if x.get("name") == a.name), None)
     if v is None:
-        c.print(f"stat: unknown spec '{a.name}' — create it first (make create/{a.name})",
+        c.print(f"stat: unknown spec '{a.name}' — create it first (vsterm create {a.name})",
                 style="bad", markup=False, highlight=False)
         sys.exit(1)
     render_one(status.collect(v, HERE), c)

@@ -10,6 +10,25 @@ def test_check_specs_flags_duplicate_and_reserved_names():
     assert all(f.level == doctor.ERROR for f in out if f.level != doctor.OK)
 
 
+def test_check_specs_cross_root_override_is_not_an_error():
+    import os
+    from vsterm import paths
+
+    # same name in different roots = personal override of a repo demo -> info, NOT a duplicate error
+    user_f = os.path.join(str(paths.user_specs_dir()), "qa.json")
+    specs = [({"name": "qa"}, user_f), ({"name": "qa"}, "/repo/specs/qa.json")]
+    out = doctor._check_specs(specs, [])
+    assert not any(f.level == doctor.ERROR for f in out)
+    assert any("override a repo demo" in f.msg and "qa" in f.msg for f in out)
+
+
+def test_check_specs_same_root_duplicate_is_error():
+    # two files with the same name in ONE root is genuinely ambiguous -> error
+    specs = [({"name": "qa"}, "/repo/specs/a.json"), ({"name": "qa"}, "/repo/specs/b.json")]
+    out = doctor._check_specs(specs, [])
+    assert any(f.level == doctor.ERROR and "within one root" in f.msg for f in out)
+
+
 def test_check_specs_reports_parse_failures():
     out = doctor._check_specs([], [("bad.json", "boom")])
     assert any(f.level == doctor.ERROR and "won't parse" in f.msg for f in out)

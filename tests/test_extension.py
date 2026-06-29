@@ -33,6 +33,28 @@ def test_extension_entrypoint_exists():
     assert os.path.exists(os.path.join(EXT, "extension.js"))
 
 
+def test_css_auto_save_is_live_no_window_reload():
+    """The save-on-edit watcher must restyle LIVE (repatchCss, no reloadWindow) so it never restarts
+    the user's shells; only the MANUAL reload-css command keeps the full-reload escape hatch."""
+    src = open(os.path.join(EXT, "extension.js")).read()
+    assert "async function repatchCss" in src                 # patch-only (no reload) helper exists
+    # the manual reload-css command still does a full reload (covers JS edits / escape hatch)
+    assert 'registerCommand("vsterm.reloadCss", reloadCss)' in src
+    # slice the watcher body and prove IT uses repatchCss, not the reloading paths
+    i = src.index("function registerCssWatcher")
+    body = src[i: src.find("\nfunction ", i + 1)]
+    assert "repatchCss(" in body
+    assert "reloadCss(" not in body and "reloadWindow" not in body
+
+
+def test_live_css_applier_is_a_guarded_same_origin_fetcher():
+    """The shipped renderer applier hot-swaps CSS by fetching the same-origin file (no reload)."""
+    js = open(os.path.join(ROOT, "User", "vsterm-live-css.js")).read()
+    assert "__vstermLiveCss" in js                            # idempotent guard
+    assert 'fetch("./vsterm.css' in js                        # same-origin (connect-src 'self')
+    assert "vsterm-live-css" in js                            # owns its own <style> element
+
+
 def test_conventions_are_config_driven():
     # global tab conventions live in package.json defaults (not hardcoded in extension.js)
     pkg = json.load(open(os.path.join(EXT, "package.json")))

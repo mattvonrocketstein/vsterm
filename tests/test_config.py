@@ -75,11 +75,78 @@ def test_write_spec_updates_nested_file_in_place(tmp_path):
     assert config.load_specs(here)["specs"][0]["out"] == "o2"   # updated in place
 
 
-def test_new_spec_is_written_flat(tmp_path):
+def test_new_spec_defaults_to_personal_dir(tmp_path):
+    from vsterm import paths
+
     here = str(tmp_path)
     (tmp_path / "specs").mkdir()
+    # a brand-new spec lands in the PERSONAL root (~/.vsterm/specs), not the repo's specs/
     p = config.write_spec(here, "fresh", {"name": "fresh", "out": "o", "cwd": "/f"})
-    assert p == str(tmp_path / "specs" / "fresh.json")  # brand-new name -> flat default
+    assert p == str(paths.user_specs_dir() / "fresh.json")
+    assert not (tmp_path / "specs" / "fresh.json").exists()
+
+
+def test_new_spec_repo_dir_via_dest_dir(tmp_path):
+    here = str(tmp_path)
+    # an explicit dest_dir routes a new spec into the repo's specs/ (a shipped demo)
+    p = config.write_spec(here, "demo", {"name": "demo", "out": "o", "cwd": "/d"},
+                          dest_dir=config.specs_dir(here))
+    assert p == str(tmp_path / "specs" / "demo.json")
+
+
+# --- two-root discovery: repo specs/ + personal ~/.vsterm/specs (the latter wins) --------
+def _spec_json(name, cwd="/x"):
+    return '{ "name": "%s", "out": "workspaces/%s.code-workspace", "cwd": "%s" }' % (name, name, cwd)
+
+
+def test_discovery_spans_both_roots(tmp_path):
+    from vsterm import paths
+
+    here = str(tmp_path)
+    (tmp_path / "specs").mkdir()
+    (tmp_path / "specs" / "demo.json").write_text(_spec_json("demo"))   # repo (shipped) spec
+    user = paths.user_specs_dir()
+    user.mkdir(parents=True)
+    (user / "mine.json").write_text(_spec_json("mine"))                 # personal spec
+    assert [v["name"] for v in config.load_specs(here)["specs"]] == ["demo", "mine"]
+
+
+def test_personal_root_wins_collision(tmp_path):
+    from vsterm import paths
+
+    here = str(tmp_path)
+    (tmp_path / "specs").mkdir()
+    (tmp_path / "specs" / "qa.json").write_text(_spec_json("qa", cwd="/repo"))
+    user = paths.user_specs_dir()
+    user.mkdir(parents=True)
+    (user / "qa.json").write_text(_spec_json("qa", cwd="/personal"))
+    specs = config.load_specs(here)["specs"]
+    assert len(specs) == 1 and specs[0]["cwd"] == "/personal"          # personal override wins
+    obj, src = next(p for p in config.iter_specs(here) if p[0]["name"] == "qa")
+    assert os.path.dirname(src) == str(user)                           # ...sourced from the personal root
+
+
+def test_find_spec_file_prefers_personal_root(tmp_path):
+    from vsterm import paths
+
+    here = str(tmp_path)
+    (tmp_path / "specs").mkdir()
+    (tmp_path / "specs" / "qa.json").write_text(_spec_json("qa", cwd="/r"))
+    user = paths.user_specs_dir()
+    user.mkdir(parents=True)
+    (user / "qa.json").write_text(_spec_json("qa", cwd="/p"))
+    assert config.find_spec_file(here, "qa") == str(user / "qa.json")
+
+
+def test_workspace_abspath_maps_by_source_root(tmp_path):
+    from vsterm import paths
+
+    here = str(tmp_path)
+    spec = {"name": "x", "out": "workspaces/x.code-workspace"}
+    repo_src = str(tmp_path / "specs" / "x.json")
+    user_src = str(paths.user_specs_dir() / "x.json")
+    assert config.workspace_abspath(here, spec, repo_src) == os.path.join(here, "workspaces/x.code-workspace")
+    assert config.workspace_abspath(here, spec, user_src) == str(paths.user_workspaces_dir() / "x.code-workspace")
 
 
 def test_delete_spec_removes_nested_file(tmp_path):
