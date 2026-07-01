@@ -55,6 +55,30 @@ def test_live_css_applier_is_a_guarded_same_origin_fetcher():
     assert "vsterm-live-css" in js                            # owns its own <style> element
 
 
+def test_spec_change_notifier_is_wired():
+    """The extension watches this window's spec file (vsterm.specFile) and advises relaunch on edit."""
+    src = open(os.path.join(EXT, "extension.js")).read()
+    assert "function registerSpecWatcher" in src
+    assert "registerSpecWatcher(context)" in src              # actually invoked in activate
+    assert 'get("specFile")' in src and 'get("specChangeNotify")' in src
+    assert "relaunch" in src.lower()                          # the advice
+    pkg = json.load(open(os.path.join(EXT, "package.json")))
+    props = pkg["contributes"]["configuration"]["properties"]
+    assert "vsterm.specChangeNotify" in props and "vsterm.specFile" in props
+
+
+def test_heat_applier_is_guarded_and_writes_the_css_var():
+    """The shipped tab-heat renderer observes activity and paints via the --vsterm-heat CSS var."""
+    js = open(os.path.join(ROOT, "User", "vsterm-heat.js")).read()
+    assert "__vstermHeat" in js                               # idempotent guard
+    assert "--vsterm-heat" in js                              # paints the var the CSS reads
+    assert "MutationObserver" in js                           # output / typing-echo
+    assert "wheel" in js and "keydown" in js                  # scrolling + typing
+    # gated per-spec on the same HEAT_MARK the layout embeds in window.title
+    from vsterm.layout import HEAT_MARK
+    assert HEAT_MARK in js
+
+
 def test_conventions_are_config_driven():
     # global tab conventions live in package.json defaults (not hardcoded in extension.js)
     pkg = json.load(open(os.path.join(EXT, "package.json")))

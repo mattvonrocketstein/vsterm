@@ -1,16 +1,19 @@
 {
   "name": "vsterm-automation",
   "displayName": "vsterm automation",
-  "description": "Run per-tab startup commands and focus terminals by name (vsterm-managed).",
+  "description": "Run per-tab startup commands and focus terminals by name (vsterm-managed). Docs: https://github.com/mattvonrocketstein/vsterm#readme",
   "publisher": "vsterm",
   "version": "0.1.0",
+  "homepage": "https://github.com/mattvonrocketstein/vsterm#readme",
+  "repository": { "type": "git", "url": "https://github.com/mattvonrocketstein/vsterm.git", "directory": "extension" },
+  "bugs": { "url": "https://github.com/mattvonrocketstein/vsterm/issues" },
   "engines": { "vscode": "^1.80.0" },
   "main": "./extension.js",
   "activationEvents": ["onStartupFinished", "onUri"],
   "contributes": {
     "viewsContainers": {
       "activitybar": [
-        { "id": "vstermAutomation", "title": "Automation", "icon": "media/automation.svg" }
+        { "id": "vstermAutomation", "title": "VSTerm", "icon": "media/octahedron.svg" }
       ]
     },
     "views": {
@@ -34,7 +37,7 @@
     ],
     "menus": {
       "view/title": [
-        { "command": "vsterm.automationBar.refresh", "when": "view == vsterm.automationBar", "group": "navigation" }
+        { "command": "vsterm.automationBar.refresh", "when": "view == vsterm.automationBar", "group": "navigation@1" }
       ],
       "view/item/context": [
         { "command": "vsterm.automationBar.createTab", "when": "view == vsterm.automationBar && viewItem == idle", "group": "inline" }
@@ -70,6 +73,21 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Watch `User/vsterm.css` and restyle **live** on save — the renderer hot-swaps the CSS with **no window reload, so terminals are never restarted**. Turn off to apply edits only manually via the `reload-css` signal / `vsterm.reloadCss` command (which does a full window reload — the escape hatch, also needed for edits to the injected JS)."
+        },
+        "vsterm.specChangeNotify": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Notify when this window's spec **source file** is edited on disk (e.g. by `vsterm set` / `vsterm edit`), with advice to relaunch — most spec changes only take effect on a fresh launch. The file path is `vsterm.specFile` (baked in by build-specs). Turn off to silence."
+        },
+        "vsterm.specFile": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Absolute path of the spec source file that generated this window — baked in by `build-specs`. Watched by `vsterm.specChangeNotify`. Not meant to be set by hand."
+        },
+        "vsterm.specName": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "The name of the spec driving this window — baked in by `build-specs`. Not meant to be set by hand."
         },
         "vsterm.automationBar": {
           "type": "boolean",

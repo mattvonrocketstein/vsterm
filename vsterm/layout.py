@@ -28,6 +28,12 @@ DEFAULT_TERM_NAME = "bash"
 FOCUS_HOVER_MARK = "\u200b"
 
 
+# Zero-width NON-JOINER embedded in a `heat` spec's window.title — the per-window signal the global
+# tab-heat JS reads to gate itself. A DIFFERENT codepoint than FOCUS_HOVER_MARK so a spec can carry
+# both at once (both invisible). Keep in sync with User/vsterm-heat.js.
+HEAT_MARK = "‌"  # ZERO WIDTH NON-JOINER (FOCUS_HOVER_MARK is ​)
+
+
 def spec_colors(spec):
     """(background, foreground) for the title bar.
 
@@ -47,6 +53,9 @@ RESET = [
     "workbench.action.terminal.killAll",
     "workbench.action.closePanel",
     "workbench.action.closeSidebar",
+    # close the secondary side bar (the auxiliary bar that hosts the core Chat / "Welcome to
+    # Copilot" view) so it doesn't auto-open over the layout on each boot/reload.
+    "workbench.action.closeAuxiliaryBar",
     "workbench.action.closeAllGroups",
 ]
 
@@ -199,7 +208,7 @@ def prompt_profile(here):
     return {"path": "bash", "args": ["--rcfile", rc, "-i"]}
 
 
-def workspace_obj(spec, use_folder=False, here=None):
+def workspace_obj(spec, use_folder=False, here=None, src=None):
     """The full .code-workspace object for a spec (always includes the boot task).
 
     persist:true specs still carry the boot recipe — it SEEDS the layout on first
@@ -256,6 +265,18 @@ def workspace_obj(spec, use_folder=False, here=None):
     if spec.get("browser"):
         # open VS Code's built-in Simple Browser to this URL on launch (read by the extension)
         settings["vsterm.browser"] = spec["browser"]
+    if spec.get("tab_heat_map"):
+        # tab-heat (User/vsterm-heat.js) infers activity from terminal OUTPUT in the DOM, so force
+        # xterm's DOM renderer — the default GPU/canvas renderer draws to a canvas the script can't
+        # observe (a background process's output would never register). Gated to heat specs only.
+        settings["terminal.integrated.gpuAcceleration"] = "off"
+
+    # identity for the extension: which spec drives this window, and the SOURCE file it came from
+    # (absolute, passed by build-specs). The extension watches `vsterm.specFile` and notifies — with
+    # relaunch advice — when the definition is edited (e.g. by `vsterm set`/`vsterm edit`).
+    settings["vsterm.specName"] = spec.get("name")
+    if src:
+        settings["vsterm.specFile"] = str(src)
 
     # per-spec identity: name label in the title + colored title bar.
     # NOTE: keep ${rootName} at the END — bin/launch's focus matcher looks for
@@ -265,7 +286,10 @@ def workspace_obj(spec, use_folder=False, here=None):
     # document.title, so pane focus-follows-mouse stays per-spec. Placed at the start so the
     # "(Workspace)" suffix the window matchers rely on is unchanged.
     bg, fg = spec_colors(spec)
-    mark = FOCUS_HOVER_MARK if spec.get("focus_on_hover") else ""
+    # invisible per-window markers right after the name — the only per-spec signal the globally
+    # injected renderer scripts can read via document.title (so each behavior stays per-spec):
+    # FOCUS_HOVER_MARK gates pane focus-follows-mouse, HEAT_MARK gates tab-heat. Both may be present.
+    mark = (FOCUS_HOVER_MARK if spec.get("focus_on_hover") else "") + (HEAT_MARK if spec.get("tab_heat_map") else "")
     settings["window.title"] = (
         f"{spec.get('name', '?')}{mark}  •  ${{activeEditorShort}}${{separator}}${{rootName}}"
     )

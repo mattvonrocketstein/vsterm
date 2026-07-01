@@ -160,10 +160,632 @@
     margin-left: 1em;
 }
 
+/* --- tab "heat": RECENCY luminosity (only for `tab_heat_map: true` specs) ------------------
+   User/vsterm-heat.js sets `--vsterm-heat` (0..1) on the active tab of each editor group — full on
+   activity, decaying SLOWLY over minutes — so brighter tab = more recently active (see which panes
+   were busy in the last ~5-20 min at a glance). We render it as a translucent WHITE wash, which
+   LIGHTENS any theme's tab color (a hue tint or a multiplicative `brightness()` filter would be
+   invisible on dark tabs — additive light is theme-agnostic). The wash sits OVER the per-quadrant
+   tint but UNDER the label (z-index) so text stays legible; opacity 0 (var unset) => invisible, so
+   non-heat tabs/specs are untouched. A fresh burst of activity also flashes a brighter PULSE that
+   fades back. Tune the look here (live-reloadable); the decay TIMING lives in vsterm-heat.js. */
+.monaco-workbench .editor-group-container > .title .tabs-container > .tab {
+    position: relative;
+}
+.monaco-workbench .editor-group-container > .title .tabs-container > .tab > .tab-label {
+    position: relative;
+    z-index: 2; /* keep the name above both heat layers */
+}
+/* sustained recency glow — JS updates ~every 2s; the long transition smooths the fade between. */
+.monaco-workbench .editor-group-container > .title .tabs-container > .tab::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background: #ffffff;
+    opacity: calc(var(--vsterm-heat, 0) * 0.335); /* peak luminosity at full heat; tune to taste */
+    transition: opacity 2s linear;
+}
+/* reactivation pulse — a brighter flash that fades to 0; re-armed by the JS toggling .vsterm-reheat. */
+.monaco-workbench .editor-group-container > .title .tabs-container > .tab::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background: #ffffff;
+    opacity: 0;
+}
+.monaco-workbench .editor-group-container > .title .tabs-container > .tab.vsterm-reheat::after {
+    animation: vsterm-reheat 0.5s ease-out; /* rapidly dim back to the sustained baseline+delta */
+}
+@keyframes vsterm-reheat {
+    from { opacity: 0.47; }
+    to   { opacity: 0; }
+}
+
 /* --- larger / bolder main window title-bar text ----------------------------
    .window-title is the centered title string in the custom title bar
    (window.titleBarStyle: "custom"). */
 .monaco-workbench .part.titlebar .window-title {
     font-size: 1.15em;
     font-weight: 600;
+}
+
+/* Hide the Source Control + Explorer + Search + Run-and-Debug + Extensions icons from the activity bar
+   — vsterm windows are terminal multiplexers, not repos/IDEs, and the only mark we keep is the vsterm
+   octahedron. Each activity-bar item is an <li class="action-item"> whose own aria-label is EMPTY; the
+   identifying hook is its child icon's registered view-icon codicon class (from the live DOM: `<a
+   class="action-label codicon codicon-source-control-view-icon">`). We match that child and hide the
+   whole <li> via :has() so the badge/indicator go with it. Those view-icon classes are unique to
+   activity-bar items, so no container scope is needed. (Views still open via Ctrl+Shift+E / G / F / X,
+   and Run via the menu.) */
+.monaco-workbench .action-item:has(> .action-label.codicon-source-control-view-icon),
+.monaco-workbench .action-item:has(> .action-label.codicon-explorer-view-icon),
+.monaco-workbench .action-item:has(> .action-label.codicon-search-view-icon),
+.monaco-workbench .action-item:has(> .action-label.codicon-run-view-icon),
+.monaco-workbench .action-item:has(> .action-label.codicon-extensions-view-icon) {
+    display: none !important;
+}
+
+/* --- vsterm brand: octahedron pulled to the FAR LEFT of the strip, with a "VSTerm" wordmark --------
+   The left-sidebar header (top activity-bar layout) packs the compact File/Edit hamburger FIRST, then
+   the activity `.composite-bar` (our octahedron; every other view icon is hidden above). `order:-1` on
+   the composite-bar floats it before the hamburger, so the mark sits at the very left of the row. We
+   then let the composite-bar grow and append a "VSTerm" label after the icon so it reads as a labelled
+   logo. The container icon's class carries a per-URI hash suffix, so we match its stable id PREFIX with
+   [class*=...]. */
+.part.sidebar.left .composite-bar-container > .composite-bar { order: -1; }
+.part.sidebar.left .composite-bar,
+.part.sidebar.left .composite-bar > .monaco-action-bar,
+.part.sidebar.left .composite-bar .actions-container {
+    width: auto !important;
+    max-width: none !important;
+    overflow: visible !important;
+}
+/* Paint the "VSTerm" wordmark as a flex item right AFTER the octahedron icon, on the action list's
+   ::after — this avoids fighting the individual action-item's fixed sizing/centering. The list grows
+   (width:auto above) so the trailing hamburger is pushed to the right. `align-items:center` keeps the
+   text on the icon's baseline; !important beats VS Code's default `::after {display:none}`. */
+.part.sidebar.left .composite-bar .actions-container {
+    display: flex !important;
+    align-items: center;
+}
+.part.sidebar.left .composite-bar .actions-container::after {
+    content: "VSTerm" !important;
+    display: inline-block !important;
+    margin-left: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+    line-height: 1;
+    color: var(--vscode-foreground);
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+/* --- Activity bar: 20% larger icons ---------------------------------------------------------
+   `workbench.activityBar.location` is "top" (see settings.json), which does NOT keep the classic
+   `.activitybar` part — it collapses that to 0x0 and re-renders the activity icons as the LEFT
+   sidebar's composite-bar HEADER (verified live: `.part.sidebar .composite-bar .monaco-action-bar
+   .action-label`). We scale each activity `.action-label` by 1.2 — a true 20% bump that works for
+   BOTH the built-in codicon glyphs and our custom "Automation" SVG, and is base-size-agnostic. Both
+   the top-location (composite-bar header) and the side-location (`.activitybar`) hooks are listed so
+   the bump survives a location flip. Verify against the live DOM if a VS Code update moves these. */
+.monaco-workbench .part.sidebar .composite-bar .monaco-action-bar .action-item > .action-label,
+.monaco-workbench .activitybar .monaco-action-bar .action-item > .action-label {
+    transform: scale(1.2);
+    transform-origin: center;
+}
+
+/* Window-move attention pulse — a full-viewport border + inner glow that flashes a few times right
+   AFTER a place op resizes the window (armed by the renderer on a place action, fired on the resize
+   the OS move produces). Fixed, click-through, self-removing overlay so it never intercepts input. */
+@keyframes vsterm-window-pulse {
+    0%, 100% { opacity: 0; }
+    50%      { opacity: 1; }
+}
+.vsterm-window-pulse {
+    position: fixed;
+    inset: 0;
+    z-index: 100000;
+    pointer-events: none;
+    border: 3px solid var(--vscode-focusBorder, var(--vscode-charts-blue, #4d9cff));
+    box-shadow: inset 0 0 26px 3px color-mix(in srgb, var(--vscode-focusBorder, #4d9cff) 55%, transparent);
+    border-radius: 4px;
+    opacity: 0;
+    animation: vsterm-window-pulse 0.55s ease-in-out 3;   /* three quick pulses (~1.65s) */
+}
+
+/* --- vsterm icon-grid scaffolds (User/vsterm-grids.js) --------------------------------------
+   Three placeholder 4x4 grids of Tabler glyphs (index-labelled cells), mounted by the renderer JS
+   into three homes. Shared cell/glyph look here; per-home positioning below. Colors are theme
+   accents (--vscode-*) so the grids fit whatever theme the spec sets; glyphs draw in currentColor. */
+.vsterm-grid {
+    --vsterm-grid-accent: var(--vscode-charts-blue, var(--vscode-focusBorder, #4d9cff));
+    /* ICON size — its OWN dial, independent of the widget/cell size (the cells fill the panel width).
+       The glyph is centred at this fixed size no matter how wide the cells stretch. Tune here. */
+    --vsterm-glyph: 18px;
+    box-sizing: border-box;
+    color: var(--vscode-foreground);
+    font-family: var(--vscode-font-family);
+    z-index: 40;
+}
+.vsterm-grid-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    color: var(--vsterm-grid-accent);
+    margin: 0 0 6px 2px;
+    font-family: var(--vscode-editor-font-family, monospace);   /* the underscore labels read as code */
+}
+.vsterm-grid-cells {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);   /* JS sets the real column count inline; cells fill width */
+    gap: 6px;
+}
+.vsterm-grid-cell {
+    position: relative;
+    aspect-ratio: 1 / 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;             /* reset — wired window_Grid cells are <button> */
+    margin: 0;
+    color: inherit;
+    font: inherit;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--vsterm-grid-accent) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--vsterm-grid-accent) 24%, transparent);
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+.vsterm-grid-cell:hover {
+    background: color-mix(in srgb, var(--vsterm-grid-accent) 26%, transparent);
+    border-color: color-mix(in srgb, var(--vsterm-grid-accent) 55%, transparent);
+    transform: translateY(-1px);
+}
+/* empty spacer cells (the 5 non-corner cells of the 3x3 window_Grid): invisible, inert */
+.vsterm-grid-cell-empty,
+.vsterm-grid-cell-empty:hover {
+    background: transparent;
+    border-color: transparent;
+    cursor: default;
+    transform: none;
+    pointer-events: none;
+}
+/* the glyph is a FIXED size (independent of the cell width), centred in the cell */
+.vsterm-grid-glyph {
+    width: var(--vsterm-glyph);
+    height: var(--vsterm-glyph);
+    opacity: 0.92;
+}
+/* red-flagged actions (model action.red) — the glyph draws in currentColor, so tint the cell red */
+.vsterm-grid-cell-red { color: var(--vscode-charts-red, #e0525b) !important; }
+.vsterm-toolbox-action-red .vsterm-toolbox-action-icon { color: var(--vscode-charts-red, #e0525b); }
+/* drag-and-drop: highlight the (mutable) ACTIONS_GRID while a Toolbox folder-item is dragged over it */
+.vsterm-grid-cells.vsterm-grid-dropping {
+    outline: 2px dashed color-mix(in srgb, var(--vsterm-grid-accent) 70%, transparent);
+    outline-offset: 3px;
+    border-radius: 6px;
+}
+.vsterm-toolbox-action[draggable="true"] { cursor: grab; }
+/* index badge — top-right corner of each cell (placeholder grids only) */
+.vsterm-grid-index {
+    position: absolute;
+    top: 2px;
+    right: 4px;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--vsterm-grid-accent);
+    opacity: 0.85;
+    pointer-events: none;
+}
+
+/* Grids PINNED at the BOTTOM of the Automation pane, below the tree: DOM order [tree | window_Grid |
+   actions_Grid]. The pane-body is a flex column; the two grids take their natural height at the bottom
+   (flex:0) and the tree flexes to fill what's left (flex:1). VS Code sizes the virtual list to the WHOLE
+   pane (taller than the flexed area) and won't re-layout for our reservation, so we give the tree
+   container `overflow-y:auto`: the small Automation tree renders all its rows, and the container scrolls
+   them within its capped height. This keeps the grids always visible while the tree stays reachable. */
+[id="workbench.view.extension.vstermAutomation"] .pane-body {
+    display: flex !important;
+    flex-direction: column !important;
+}
+[id="workbench.view.extension.vstermAutomation"] .pane-body > .tree-explorer-viewlet-tree-view {
+    flex: 1 1 auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow-y: auto !important;
+}
+[id="workbench.view.extension.vstermAutomation"] .pane-body > .vsterm-grid,
+[id="workbench.view.extension.vstermAutomation"] .pane-body > .vsterm-toolbox {
+    flex: 0 0 auto !important;
+}
+
+/* window_Grid — the "window" ActionMap as a PANE section. In a floating card the cells stretch to fill
+   the narrow width (looks right there); in the wide pane that same 1fr stretch blows each cell up to a
+   big square with the glyph marooned in the middle. Normalize to the panel's compact density: fixed
+   small square cells (matching actions_Grid), left-packed, instead of full-width stretch. */
+.vsterm-grid[data-grid="window_Grid"] {
+    padding: 10px 8px;
+    border-top: 1px solid color-mix(in srgb, var(--vsterm-grid-accent) 22%, transparent);
+}
+.vsterm-grid[data-grid="window_Grid"] .vsterm-grid-cells {
+    grid-template-columns: repeat(3, 40px) !important;   /* override the JS inline 1fr; compact squares */
+    justify-content: center;   /* centre the compact grid in the pane (not left-hugging) */
+}
+
+/* Panel ActionMap sections centre their label over the (centred) grid. */
+[id="workbench.view.extension.vstermAutomation"] .pane-body > .vsterm-grid > .vsterm-grid-title {
+    text-align: center;
+    margin: 0 0 6px 0;
+}
+
+/* actions_Grid — the 4x4 placeholder, at the very bottom of the pane. */
+.vsterm-grid[data-grid="actions_Grid"] {
+    padding: 10px 8px;
+    border-top: 1px solid color-mix(in srgb, var(--vsterm-grid-accent) 22%, transparent);
+}
+
+/* --- free-floating, DRAGGABLE cards (standalone_template + window_standalone_Grid) --------------------
+   Shared card chrome; the four corner handles (below) let you pick a card up and move it anywhere (the
+   JS switches it to left/top on grab). Per-card default docking follows. */
+.vsterm-grid[data-grid="standalone_template"],
+.vsterm-grid[data-grid="window_standalone_Grid"] {
+    position: fixed;
+    padding: 20px;   /* roomier inset between the card border and its content */
+    border-radius: 12px;
+    background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+    border: 1px solid color-mix(in srgb, var(--vsterm-grid-accent) 45%, transparent);
+    box-shadow: 0 16px 44px rgba(0, 0, 0, 0.6);
+}
+.vsterm-grid[data-grid="standalone_template"] {
+    right: 18px;
+    bottom: 42px;   /* clear of the status bar */
+    width: 208px;
+}
+/* window_standalone_Grid — the 3x3 window-placement floater, pinned to the vertical MIDDLE of the
+   window's right-hand side by default (top:50% + translateY(-50%) centers it on the RHS). */
+.vsterm-grid[data-grid="window_standalone_Grid"] {
+    right: 18px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 176px;
+}
+/* The floating cards' titles are centered AND act as the dismiss affordance (click -> stow in the
+   Toolbox). margin-bottom == the card's top padding (20px) so the title sits vertically centred between
+   the card's top boundary and the top grid row; its own symmetric padding keeps the text centred in the
+   hover chip. */
+.vsterm-grid[data-grid="standalone_template"] .vsterm-grid-title,
+.vsterm-grid[data-grid="window_standalone_Grid"] .vsterm-grid-title {
+    text-align: center;
+    margin: 0 0 20px 0;
+    padding: 4px 8px;
+    cursor: pointer;
+    border-radius: 6px;
+    transition: background 120ms ease;
+}
+.vsterm-grid[data-grid="standalone_template"] .vsterm-grid-title:hover,
+.vsterm-grid[data-grid="window_standalone_Grid"] .vsterm-grid-title:hover {
+    background: color-mix(in srgb, var(--vsterm-grid-accent) 18%, transparent);
+}
+/* while dragging: kill text selection + lift the card with a stronger shadow */
+.vsterm-grid[data-grid="standalone_template"].vsterm-grid-dragging,
+.vsterm-grid[data-grid="window_standalone_Grid"].vsterm-grid-dragging {
+    user-select: none;
+    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.75);
+    cursor: grabbing;
+}
+
+/* --- corner drag handles (standalone_template) -------------------------------------------------
+   A grab target pinned in each corner of the card. `touch-action: none` so touch/stylus drags
+   don't scroll instead. They're subtle at rest and brighten when you hover the card; the diagonal
+   gradient reads as a grip. All four MOVE the card (not resize). */
+.vsterm-grid-handle {
+    position: absolute;
+    width: 16px;
+    height: 16px;
+    z-index: 2;
+    cursor: grab;
+    touch-action: none;
+    border-radius: 4px;
+    opacity: 0.35;
+    background:
+        linear-gradient(135deg, transparent 45%, var(--vsterm-grid-accent) 45%, var(--vsterm-grid-accent) 55%, transparent 55%),
+        linear-gradient(135deg, transparent 70%, var(--vsterm-grid-accent) 70%, var(--vsterm-grid-accent) 80%, transparent 80%);
+    transition: opacity 120ms ease;
+}
+.vsterm-grid[data-grid="standalone_template"]:hover .vsterm-grid-handle,
+.vsterm-grid[data-grid="window_standalone_Grid"]:hover .vsterm-grid-handle { opacity: 0.85; }
+.vsterm-grid-handle:active { cursor: grabbing; }
+.vsterm-grid-handle-nw { top: 3px; left: 3px; transform: rotate(180deg); }
+.vsterm-grid-handle-ne { top: 3px; right: 3px; transform: rotate(270deg); }
+.vsterm-grid-handle-sw { bottom: 3px; left: 3px; transform: rotate(90deg); }
+.vsterm-grid-handle-se { bottom: 3px; right: 3px; }
+
+/* --- "Toolbox" — the first-class, renderer-drawn home for the floating widgets. A collapsible,
+   tree-like section pinned to the TOP of the Automation pane. Click the header to collapse; click an
+   item to pop that widget out to float; a floating card's "×" stows it back. Sized/weighted to match
+   the native tree sections around it (folder header ≈ 1em bold accent, items ≈ tree leaf rows). */
+.vsterm-toolbox {
+    --vsterm-toolbox-accent: var(--vscode-charts-blue, var(--vscode-focusBorder, #4d9cff));
+    padding: 11px 11px 13px;   /* margins around the menu */
+    border-bottom: 1px solid color-mix(in srgb, var(--vsterm-toolbox-accent) 26%, transparent);
+    color: var(--vscode-foreground);
+    font-family: var(--vscode-font-family);
+    user-select: none;
+}
+.vsterm-toolbox-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+    color: var(--vsterm-toolbox-accent);
+    cursor: pointer;
+    padding: 5px 3px;
+    margin-bottom: 4px;   /* space before the items */
+}
+.vsterm-toolbox-twistie { font-size: 15px; width: 13px; text-align: center; opacity: 0.9; }
+.vsterm-toolbox-icon {
+    width: 19px;
+    height: 19px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: 0 0 auto;
+}
+.vsterm-toolbox.collapsed .vsterm-toolbox-items { display: none; }
+.vsterm-toolbox-item {
+    font-size: 19px;
+    font-weight: 700;
+    padding: 6px 8px 6px 30px;   /* indent under the folder header, like a tree child */
+    margin: 2px 0;               /* spread the rows apart */
+    border-radius: 5px;
+    cursor: pointer;
+    color: var(--vscode-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.vsterm-toolbox-item:hover {
+    background: color-mix(in srgb, var(--vsterm-toolbox-accent) 22%, transparent);
+}
+
+/* --- a widget rendered as a sub-folder inside the Toolbox: header (twistie + icon + title + pop-out)
+   over its action items. Indented one level under the Toolbox, like a nested tree folder. */
+.vsterm-toolbox-widget-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 19px;
+    font-weight: 800;
+    color: var(--vscode-foreground);
+    cursor: pointer;
+    padding: 6px 6px 6px 20px;
+    margin: 2px 0;
+    border-radius: 5px;
+}
+.vsterm-toolbox-widget-header:hover {
+    background: color-mix(in srgb, var(--vsterm-toolbox-accent) 16%, transparent);
+}
+.vsterm-toolbox-widget-twistie { font-size: 13px; width: 12px; text-align: center; opacity: 0.9; flex: 0 0 auto; }
+.vsterm-toolbox-widget-icon {
+    width: 17px; height: 17px; flex: 0 0 auto;
+    fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+    color: var(--vsterm-toolbox-accent);
+}
+.vsterm-toolbox-widget-label { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+/* pop-out button — floats the widget's card. A red Tabler "octahedron" (the vsterm mark), 2x size. */
+.vsterm-toolbox-popout {
+    flex: 0 0 auto;
+    width: 23px; height: 23px;
+    display: flex; align-items: center; justify-content: center;
+    padding: 0; margin: 0; border: 0; border-radius: 6px;
+    background: transparent;
+    line-height: 1; cursor: pointer;
+    opacity: 0.9; transition: opacity 120ms ease, background 120ms ease;
+}
+.vsterm-toolbox-popout-icon {
+    width: 17px; height: 17px;
+    fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+    color: var(--vscode-charts-red, #e06c75);   /* red octahedron */
+}
+.vsterm-toolbox-widget-header:hover .vsterm-toolbox-popout { opacity: 1; }
+.vsterm-toolbox-popout:hover { background: color-mix(in srgb, var(--vscode-charts-red, #e06c75) 26%, transparent); }
+.vsterm-toolbox-widget.collapsed .vsterm-toolbox-widget-items { display: none; }
+/* action items (place regions) — deepest indent, icon + label, click runs the action */
+.vsterm-toolbox-action {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 17px;
+    font-weight: 700;
+    padding: 5px 8px 5px 40px;
+    margin: 1px 0;
+    border-radius: 5px;
+    cursor: pointer;
+    color: var(--vscode-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+}
+.vsterm-toolbox-action-icon {
+    width: 16px; height: 16px; flex: 0 0 auto; opacity: 0.9;
+    fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.vsterm-toolbox-action:hover {
+    background: color-mix(in srgb, var(--vsterm-toolbox-accent) 22%, transparent);
+}
+
+/* --- Automation activity-bar view: theme-fitting, button-like rows + section separation -------
+   Scoped to the vsterm "Automation" view container (id from package.json viewsContainers) so no
+   other tree is touched. Colors use --vscode-* theme variables, so the bar matches whatever theme
+   the spec sets. NOTE: VS Code's tree is a VIRTUAL list with a FIXED row height (set in JS), so rows
+   can't be made physically TALLER from CSS without overlap — "bigger" here is larger icons/labels,
+   padding, and button-style chip backgrounds. Live-reloadable — tune freely. (For genuinely large
+   custom buttons, a webview view is the route; this styles the native tree.)
+   --vsterm-accent: the per-spec quadrant driver (charts.blue), falling back to the theme focus ring. */
+#workbench\.view\.extension\.vstermAutomation {
+    --vsterm-accent: var(--vscode-charts-blue, var(--vscode-focusBorder, #4d9cff));
+}
+
+/* --- "heartbeat" pulse -----------------------------------------------------------------------
+   The Automation view refreshes ~once a second (extension.js barRescan / RENAME_RESCAN_MS — the rename
+   backstop), and VS Code flashes its transient progress bar on each tick: bright + jittery, never a
+   steady pulse (the bar is only briefly "active", so its animation keeps restarting). So we HIDE that
+   bar and render our own heartbeat instead: an always-present full-width band, in a Nord autumn
+   gradient (rust -> amber -> gold), breathing on a slow ~3.4s cycle. The poll is untouched; this is
+   purely the indicator. CSS-only => live-reloadable, never touches terminals.
+
+   The band sits on the TOP BORDER of the Automation viewlet's TITLE bar (above the "AUTOMATION"
+   label). In the top-activity-bar layout the composite BODY starts just below that title, so anchoring
+   to the body (the old `#…vstermAutomation::before {top:0}`) put the band UNDER the title — its bottom
+   border. `.composite.title` is the sidebar's active-viewlet title bar; we scope with :has() to only
+   when the Automation composite is the live left-sidebar viewlet, so the pulse never bleeds onto
+   Extensions or the VSTERM view. FEATURE FLAG `--vsterm-heartbeat`: 1 = on, 0 = collapse to 0 height
+   (hidden). The Nord "autumn" swatches come from :root --nord11-13 (rust/amber/gold). */
+#workbench\.view\.extension\.vstermAutomation .monaco-progress-container {
+    display: none !important;   /* silence VS Code's jittery per-tick flash; our steady band replaces it */
+}
+.part.sidebar.left:has([id="workbench.view.extension.vstermAutomation"]) .composite.title {
+    position: relative;   /* anchor for the heartbeat band (::before) */
+    --vsterm-heartbeat: 1; /* live-reloadable on/off flag (0 hides the band) */
+}
+.part.sidebar.left:has([id="workbench.view.extension.vstermAutomation"]) .composite.title::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: calc(4px * var(--vsterm-heartbeat, 1));   /* WIDE band; flag 0 -> 0 height -> hidden */
+    z-index: 30;
+    pointer-events: none;
+    background: linear-gradient(90deg,
+        var(--nord11, #bf616a) 0%, var(--nord12, #d08770) 50%, var(--nord13, #ebcb8b) 100%);
+    box-shadow: 0 0 calc(7px * var(--vsterm-heartbeat, 1)) color-mix(in srgb, var(--nord12, #d08770) 65%, transparent);
+    animation: vsterm-heartbeat 3.4s ease-in-out infinite;   /* SLOW, steady breath */
+}
+@keyframes vsterm-heartbeat {
+    0%, 100% { opacity: 0.16; }
+    50%      { opacity: 0.95; }
+}
+
+/* Hide the Automation viewlet's section header — its label ("VSTerm: Automation") and the "Refresh
+   Automation Bar" toolbar button — since the vsterm mark + name now live on the activity-bar icon.
+   We DON'T remove the title bar (the heartbeat band ::before lives on it); we blank its contents and
+   collapse it to a sliver so only the pulsing band shows, flush above the view content. */
+.part.sidebar.left:has([id="workbench.view.extension.vstermAutomation"]) .composite.title > .title-label,
+.part.sidebar.left:has([id="workbench.view.extension.vstermAutomation"]) .composite.title > .title-actions,
+.part.sidebar.left:has([id="workbench.view.extension.vstermAutomation"]) .composite.title > .global-actions {
+    display: none !important;
+}
+.part.sidebar.left:has([id="workbench.view.extension.vstermAutomation"]) .composite.title {
+    height: 5px !important;
+    min-height: 5px !important;
+    padding: 0 !important;
+    overflow: visible !important;   /* let the band's glow (box-shadow) show */
+}
+
+/* Larger icons + a clear folder-vs-item type hierarchy. Everything here is theme-respectful: label
+   sizes are em-relative (they scale with the theme's base tree font), fonts come from --vscode-*
+   family vars, and colors are theme accents — so the tree adapts to whatever theme the spec sets.
+   Labels are NOT uppercased anymore (the JS labels carry their own casing); folders read as headers
+   via weight + accent tint, leaf items via a lighter weight. Icons are bumped for both kinds VS Code
+   renders: codicon FONTS (.codicon) and file-URI SVGs (.custom-view-tree-node-item-icon). */
+#workbench\.view\.extension\.vstermAutomation .monaco-icon-label::before,
+#workbench\.view\.extension\.vstermAutomation .monaco-icon-label .codicon {
+    font-size: 20px !important;   /* bigger codicon glyphs */
+}
+#workbench\.view\.extension\.vstermAutomation .custom-view-tree-node-item-icon {
+    width: 20px !important;
+    height: 20px !important;
+    background-size: 20px !important;   /* keep file-URI (tabler) icons in step with codicons */
+    background-position: center !important;
+}
+/* base label = leaf item: a medium weight at ~1.25x the theme's tree font, full-contrast foreground */
+#workbench\.view\.extension\.vstermAutomation .monaco-icon-label .label-name {
+    font-size: 1.25em;
+    font-weight: 500;
+    letter-spacing: 0.1px;
+}
+/* button-like rows: a subtle accent chip that brightens on hover (theme-matched). Scoped to rows
+   that HAVE an icon (codicon OR file SVG), so the blank spacer rows between groups stay invisible. */
+#workbench\.view\.extension\.vstermAutomation .monaco-list-row:has(.codicon, .custom-view-tree-node-item-icon) .monaco-tl-contents {
+    padding: 3px 8px;
+    margin: 1px 6px 1px 2px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--vsterm-accent) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--vsterm-accent) 22%, transparent);
+}
+#workbench\.view\.extension\.vstermAutomation .monaco-list-row:hover .monaco-tl-contents {
+    background: color-mix(in srgb, var(--vsterm-accent) 26%, transparent);
+    border-color: color-mix(in srgb, var(--vsterm-accent) 45%, transparent);
+}
+/* folders = any row WITH a collapsible twistie (the top-level groups AND the operations sub-menus).
+   Drop the chip and render them as headers: a hairline accent rule above for section separation, no
+   uppercase. The label rule below gives them the bolder, accent-tinted weight that sets them apart
+   from the lighter leaf items (no extra height — the row height is fixed in JS). */
+#workbench\.view\.extension\.vstermAutomation .monaco-list-row:has(.monaco-tl-twistie.collapsible) .monaco-tl-contents {
+    background: transparent;
+    border: 0;
+    border-top: 1px solid color-mix(in srgb, var(--vsterm-accent) 30%, transparent);
+    border-radius: 0;
+    margin-left: 0;
+    padding-left: 4px;
+}
+/* folder label: heavier + accent-tinted (extra :has => more specific, so it beats the leaf rule) */
+#workbench\.view\.extension\.vstermAutomation .monaco-list-row:has(.monaco-tl-twistie.collapsible) .label-name {
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    text-transform: none;
+    color: var(--vsterm-accent);
+}
+/* pane header ("Automation"): accent-tinted, no forced uppercase, so the view reads as one component */
+#workbench\.view\.extension\.vstermAutomation .pane-header .title {
+    color: var(--vsterm-accent);
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    text-transform: none;
+}
+
+/* --- HUGE floating edit box (terminal rename via F2; also the command palette / quick open) -------
+   VS Code's terminal-rename prompt and the command palette share the floating `.quick-input-widget`
+   pinned top-center. VS Code sets its width + left inline (in px, no !important) for the default size;
+   we widen it and RE-CENTER with left:50% + translateX(-50%) (our !important beats the inline left),
+   then scale the input/title/list rows up so the rename field is big and legible. Theme-accent border
+   ties it to the floating pill. Live-reloadable — tune the sizes to taste. */
+.monaco-workbench .quick-input-widget {
+    width: 880px !important;
+    max-width: 92vw !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    margin-left: 0 !important;
+    padding: 18px !important;
+    border-radius: 12px !important;
+    border: 2px solid var(--vscode-charts-blue, var(--nord8)) !important;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.65) !important;
+}
+/* the rename INPUT itself: big font + tall field */
+.monaco-workbench .quick-input-widget .quick-input-box .monaco-inputbox input,
+.monaco-workbench .quick-input-widget .quick-input-box input {
+    font-size: 28px !important;
+    line-height: 1.5 !important;
+    padding: 8px 6px !important;
+}
+.monaco-workbench .quick-input-widget .quick-input-box,
+.monaco-workbench .quick-input-widget .quick-input-box .monaco-inputbox {
+    height: auto !important;
+    min-height: 52px !important;
+}
+/* title, prompt/validation message, and any result rows scaled to match */
+.monaco-workbench .quick-input-widget .quick-input-title { font-size: 20px !important; }
+.monaco-workbench .quick-input-widget .quick-input-message { font-size: 17px !important; }
+.monaco-workbench .quick-input-widget .quick-input-list .monaco-list-row {
+    font-size: 19px !important;
+    line-height: 1.6 !important;
 }

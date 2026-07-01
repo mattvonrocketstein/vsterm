@@ -1,0 +1,5 @@
+# Files excluded from the packaged .vsix (everything not listed here ships).
+.vscode/**
+.gitignore
+.vscodeignore
+CHANGELOG.md

@@ -115,7 +115,7 @@ def main():
         use_folder = bool(cfg.get("useFolder", False))
         for v in cfg["specs"]:
             if v["name"] == name:
-                obj = workspace_obj(v, use_folder, here=HERE)
+                obj = workspace_obj(v, use_folder, here=HERE, src=src_by_name.get(name))
                 obj.pop("tasks", None)
                 print(json.dumps(obj, indent=4))
                 return
@@ -149,7 +149,7 @@ def main():
         )
         with open(out, "w") as f:
             f.write(header)
-            json.dump(workspace_obj(spec, use_folder, here=HERE), f, indent=4)
+            json.dump(workspace_obj(spec, use_folder, here=HERE, src=src), f, indent=4)
             f.write("\n")
         if not quiet:
             print(f"build-specs: wrote {out} ({spec['name']}, {label(spec)})")

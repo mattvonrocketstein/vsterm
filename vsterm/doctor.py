@@ -163,12 +163,22 @@ def _check_legacy_sandboxes():
 
 
 def _check_optional_tools(specs):
+    out = []
     if shutil.which("xdotool"):
-        return [Finding(OK, "xdotool present (window raise / focus-follows-mouse / screenshots)")]
-    needs = any(obj.get("focus_on_hover") for obj, _ in specs)
-    return [Finding(WARN, "xdotool missing — window raise, focus-follows-mouse, and screenshots are off"
-                    + (" (a spec uses focus_on_hover)" if needs else " — optional"),
-                    advice="install xdotool" if needs else "")]
+        out.append(Finding(OK, "xdotool present (window raise / focus-follows-mouse / screenshots / organize)"))
+    else:
+        needs = any(obj.get("focus_on_hover") for obj, _ in specs)
+        out.append(Finding(WARN, "xdotool missing — window raise, focus-follows-mouse, screenshots, and "
+                           "organize are off" + (" (a spec uses focus_on_hover)" if needs else " — optional"),
+                           advice="install xdotool" if needs else ""))
+    # wmctrl is only needed to clear maximized/snapped state so `vsterm organize` can move tiled
+    # windows (GNOME/Mutter half-tiles especially); organize still runs without it (degraded).
+    if shutil.which("wmctrl"):
+        out.append(Finding(OK, "wmctrl present (un-maximize for `vsterm organize` on tiling WMs)"))
+    else:
+        out.append(Finding(WARN, "wmctrl missing — `vsterm organize` can't reposition maximized/snapped "
+                           "windows (e.g. GNOME half-tiles) — optional", advice="install wmctrl"))
+    return out
 
 
 def _check_pc_servers():

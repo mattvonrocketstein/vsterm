@@ -1,0 +1,13 @@
+{
+  // Press F5 to launch a second VS Code (Extension Development Host) with this extension loaded.
+  // No build step — it's plain JavaScript.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run Extension",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": ["--extensionDevelopmentPath=${workspaceFolder}"]
+    }
+  ]
+}

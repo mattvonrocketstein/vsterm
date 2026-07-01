@@ -20,8 +20,9 @@ description = "VS Code sandbox manager / launcher / bootstrapper"
 readme = "README.md"
 requires-python = ">=3.8"
 # Runtime deps. (The only SQL the scripts use is `sqlite3`, which ships in the Python
-# standard library — nothing to pip-install for it.) `rich` drives colored output/logging.
-dependencies = ["rich>=13", "json5>=0.9"]
+# standard library — nothing to pip-install for it.) `rich` drives colored output/logging;
+# `pydantic` is the typed Spec schema (vsterm/spec.py) that `vsterm set` reflects over.
+dependencies = ["rich>=13", "json5>=0.9", "pydantic>=2.6,<3"]
 
 [project.optional-dependencies]
 # `dev` also pulls compose.mk (the Make/CMK automation lib) onto the venv's PATH via its pip

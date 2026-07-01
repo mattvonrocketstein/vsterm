@@ -1,11 +1,11 @@
 {
-    "editor.fontSize": 17,
+    "editor.fontSize": 20,
     // ${rootNameShort} (not ${rootName}) drops the trailing " (Workspace)" suffix
     "window.title": "${profileName}${separator}${dirty}${activeEditorShort}${separator}${rootNameShort}",
     // custom title bar so per-spec titleBar color customizations actually render
     "window.titleBarStyle": "custom",
     // --- declutter the title bar ---
-    "window.menuBarVisibility": "compact",   // File/Edit/… collapse into one hamburger
+    "window.menuBarVisibility": "hidden",    // no hamburger at all — menus via Alt (File/Edit/… hidden)
     "window.commandCenter": false,           // drop the center command/search box
     "workbench.layoutControl.enabled": false, // drop the panel/sidebar toggle buttons
     "git.openRepositoryInParentFolders": "never",
@@ -78,7 +78,7 @@
     "workbench.sideBar.location": "left",
     "workbench.preferredHighContrastColorTheme": "Default Dark Modern",
     "accessibility.windowTitleOptimized": false,
-    "terminal.integrated.fontSize": 17,
+    "terminal.integrated.fontSize": 20,
     // Nerd Font so starship/oh-my-posh prompt glyphs render (install with bin/install-nerd-font;
     // bin/launch installs it on demand for prompt specs). Falls back to monospace if absent.
     "terminal.integrated.fontFamily": "'JetBrainsMono Nerd Font Mono', 'JetBrainsMono Nerd Font', monospace",

@@ -1,0 +1,76 @@
+{
+  "name": "webview-grid-widget",
+  "displayName": "Webview Grid Widget (Template)",
+  "description": "A reusable, build-free VS Code extension skeleton: a themeable, draggable NxM icon-grid widget rendered in a Webview view. Copy it and make it your own.",
+  "version": "0.1.0",
+  "license": "MIT",
+  "publisher": "example",
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "template",
+    "skeleton",
+    "starter",
+    "webview",
+    "widget",
+    "grid"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://example.com/you/webview-grid-widget.git"
+  },
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "gridWidget",
+          "title": "Grid Widget",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "gridWidget": [
+        {
+          "id": "gridWidget.view",
+          "name": "Grid Widget",
+          "type": "webview"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Grid Widget",
+      "properties": {
+        "gridWidget.title": {
+          "type": "string",
+          "default": "grid_widget",
+          "description": "Label shown at the top of the widget card."
+        },
+        "gridWidget.columns": {
+          "type": "number",
+          "default": 4,
+          "minimum": 1,
+          "maximum": 12,
+          "description": "Number of grid columns."
+        },
+        "gridWidget.rows": {
+          "type": "number",
+          "default": 4,
+          "minimum": 1,
+          "maximum": 12,
+          "description": "Number of grid rows."
+        },
+        "gridWidget.draggable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show corner drag handles so the card can be moved within the view."
+        }
+      }
+    }
+  }
+}

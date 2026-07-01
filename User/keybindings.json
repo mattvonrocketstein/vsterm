@@ -49,7 +49,51 @@
     },{
       "key": "ctrl+shift+right",
       "command": "workbench.action.nextEditor"
-    }
+    },
+    // F2 renames the focused terminal's tab (these tabs ARE terminal editors). Scoped to
+    // terminalFocus so it only fires in a terminal; the rename prompt is the floating
+    // quick-input box (styled big in vsterm.css).
+    {
+      "key": "f2",
+      "command": "workbench.action.terminal.rename",
+      "when": "terminalFocus"
+    },
+    // ctrl+w with an editor/tab open closes it (VS Code default); with NONE open, close the window.
+    {
+      "key": "ctrl+w",
+      "command": "workbench.action.closeWindow",
+      "when": "!editorIsOpen"
+    },
+    // Window snap-to-region — the Q/W/E/A/S/D/Z/X/C keys form a 3x3 grid on the keyboard that maps to
+    // the monitor's 3x3 regions (S = full/maximise). These also back the injected "window_Grid"
+    // (User/vsterm-grids.js): a grid-cell click dispatches the matching synthetic chord, since the
+    // renderer can't call vsterm.ops.place directly. `args` is the region.
+    { "key": "ctrl+alt+shift+q", "command": "vsterm.ops.place", "args": "top-left" },
+    { "key": "ctrl+alt+shift+w", "command": "vsterm.ops.place", "args": "top" },
+    { "key": "ctrl+alt+shift+e", "command": "vsterm.ops.place", "args": "top-right" },
+    { "key": "ctrl+alt+shift+a", "command": "vsterm.ops.place", "args": "left" },
+    { "key": "ctrl+alt+shift+s", "command": "vsterm.ops.place", "args": "full" },
+    { "key": "ctrl+alt+shift+d", "command": "vsterm.ops.place", "args": "right" },
+    { "key": "ctrl+alt+shift+z", "command": "vsterm.ops.place", "args": "bottom-left" },
+    { "key": "ctrl+alt+shift+x", "command": "vsterm.ops.place", "args": "bottom" },
+    { "key": "ctrl+alt+shift+c", "command": "vsterm.ops.place", "args": "bottom-right" },
+    // quarter-size centred — the window_Grid centre cell toggles this with "full"
+    { "key": "ctrl+alt+shift+r", "command": "vsterm.ops.place", "args": "center" },
+    // Operations ActionMap — F..P back the ACTIONS_GRID cells / Operations submenu (renderer dispatches
+    // the matching synthetic chord; the model's action.key is the letter). Keys must match vsterm-toolbox.js.
+    { "key": "ctrl+alt+shift+f", "command": "vsterm.runAutomation" },
+    { "key": "ctrl+alt+shift+g", "command": "vsterm.runConventions" },
+    { "key": "ctrl+alt+shift+h", "command": "vsterm.reloadCss" },
+    { "key": "ctrl+alt+shift+i", "command": "vsterm.ops.rebuild" },
+    { "key": "ctrl+alt+shift+j", "command": "vsterm.ops.relaunch" },
+    { "key": "ctrl+alt+shift+k", "command": "workbench.action.restartExtensionHost" },
+    { "key": "ctrl+alt+shift+l", "command": "workbench.action.reloadWindow" },
+    { "key": "ctrl+alt+shift+m", "command": "vsterm.ops.fleetStatus" },
+    { "key": "ctrl+alt+shift+n", "command": "vsterm.ops.organize" },
+    { "key": "ctrl+alt+shift+o", "command": "vsterm.ops.fleetSweep" },
+    { "key": "ctrl+alt+shift+p", "command": "vsterm.ops.fleetStop" },
+    { "key": "ctrl+alt+shift+b", "command": "vsterm.ops.dashboard" },
+    { "key": "ctrl+alt+shift+t", "command": "vsterm.ops.editSpec" }
     // {
     //   "key": "ctrl+shift+right",
     //   "command": "workbench.action.terminal.focusNextPane",

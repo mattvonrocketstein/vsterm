@@ -60,6 +60,22 @@ def _live_css_js():
     return paths.repo_root() / "User" / "vsterm-live-css.js"
 
 
+def _heat_js():
+    """The renderer that paints tab "heat" from terminal activity — see User/vsterm-heat.js."""
+    return paths.repo_root() / "User" / "vsterm-heat.js"
+
+
+def _grids_js():
+    """The renderer that builds the 4x4 Tabler icon-grid scaffolds — see User/vsterm-grids.js."""
+    return paths.repo_root() / "User" / "vsterm-grids.js"
+
+
+def _toolbox_js():
+    """Shared Toolbox model (window.VSTERM_TOOLBOX) — the single source of truth the grids read; the
+    extension requires the same file. Injected BEFORE vsterm-grids.js. See User/vsterm-toolbox.js."""
+    return paths.repo_root() / "User" / "vsterm-toolbox.js"
+
+
 # --- platform + layout detection ---------------------------------------------------------------
 def _detect():
     """(os, arch, platform_token, archive). Raises RuntimeError on an unsupported OS/arch."""
@@ -184,6 +200,12 @@ _CSS_BLOCK = re.compile(r'\n*<!-- vsterm injected CSS -->\s*<style id="vsterm-cs
 _JS_BLOCK = re.compile(r'\n*<!-- vsterm injected JS -->\s*<script id="vsterm-js".*?</script>', re.S)
 _LIVECSS_BLOCK = re.compile(
     r'\n*<!-- vsterm injected live-css -->\s*<script id="vsterm-live-css-js".*?</script>', re.S)
+_HEAT_BLOCK = re.compile(
+    r'\n*<!-- vsterm injected heat -->\s*<script id="vsterm-heat-js".*?</script>', re.S)
+_GRIDS_BLOCK = re.compile(
+    r'\n*<!-- vsterm injected grids -->\s*<script id="vsterm-grids-js".*?</script>', re.S)
+_TOOLBOX_BLOCK = re.compile(
+    r'\n*<!-- vsterm injected toolbox -->\s*<script id="vsterm-toolbox-js".*?</script>', re.S)
 
 
 def patch_workbench():
@@ -203,9 +225,18 @@ def patch_workbench():
     js_text = js.read_text(encoding="utf-8") if js.exists() else ""
     live = _live_css_js()
     live_text = live.read_text(encoding="utf-8") if live.exists() else ""
+    heat = _heat_js()
+    heat_text = heat.read_text(encoding="utf-8") if heat.exists() else ""
+    grids = _grids_js()
+    grids_text = grids.read_text(encoding="utf-8") if grids.exists() else ""
+    toolbox = _toolbox_js()
+    toolbox_text = toolbox.read_text(encoding="utf-8") if toolbox.exists() else ""
     html = _CSS_BLOCK.sub("", html)  # global: remove ALL prior injections, however laid out
     html = _JS_BLOCK.sub("", html)
     html = _LIVECSS_BLOCK.sub("", html)
+    html = _HEAT_BLOCK.sub("", html)
+    html = _GRIDS_BLOCK.sub("", html)
+    html = _TOOLBOX_BLOCK.sub("", html)
     if "</head>" not in html:
         raise RuntimeError("managed-code patch: no </head> in workbench.html")
     # Inline baseline: correct styling on first paint (and a fallback if the live applier can't run).
@@ -224,6 +255,21 @@ def patch_workbench():
         _write_atomic(wb.parent / "vsterm-live-css.js", live_text)
         inject += ('<!-- vsterm injected live-css -->\n'
                    '<script id="vsterm-live-css-js" src="./vsterm-live-css.js"></script>\n')
+    if heat_text.strip():
+        # tab-heat (User/vsterm-heat.js): same same-origin-script trick; self-gates per spec.
+        _write_atomic(wb.parent / "vsterm-heat.js", heat_text)
+        inject += ('<!-- vsterm injected heat -->\n'
+                   '<script id="vsterm-heat-js" src="./vsterm-heat.js"></script>\n')
+    if toolbox_text.strip():
+        # shared Toolbox model (User/vsterm-toolbox.js) — MUST load before grids.js (sets window.VSTERM_TOOLBOX).
+        _write_atomic(wb.parent / "vsterm-toolbox.js", toolbox_text)
+        inject += ('<!-- vsterm injected toolbox -->\n'
+                   '<script id="vsterm-toolbox-js" src="./vsterm-toolbox.js"></script>\n')
+    if grids_text.strip():
+        # icon-grid scaffolds (User/vsterm-grids.js): same same-origin-script trick; builds DOM grids.
+        _write_atomic(wb.parent / "vsterm-grids.js", grids_text)
+        inject += ('<!-- vsterm injected grids -->\n'
+                   '<script id="vsterm-grids-js" src="./vsterm-grids.js"></script>\n')
     _write_atomic(wb, html.replace("</head>", inject + "</head>", 1))
     try:  # remove ONLY the workbench.html checksum we invalidated; leave the rest intact
         p = json.loads(product.read_text(encoding="utf-8"))

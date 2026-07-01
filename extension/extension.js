@@ -18,6 +18,7 @@ const vscode = require("vscode");
 const cp = require("child_process");
 const path = require("path");
 const fs = require("fs");
+const os = require("os");
 const { promisify } = require("util");
 const execFile = promisify(cp.execFile);
 
@@ -62,12 +63,18 @@ function findTerminal(name) {
 // — we listen on that so renaming a tab INTO a match is caught instantly (no polling timer).
 // We also re-scan on every terminal lifecycle event as a backstop. Returns a disposable with
 // reset() to clear the latch + re-fire.
-function watchTerminalAppearance(predicate, action) {
+//
+// opts.skipInitial: the FIRST scan latches existing matches WITHOUT firing `action`. Used when the
+// window was just reloaded with revived terminals (persist specs keep their shells) — those tabs
+// already ran their commands in the prior life, so firing again would double them up. Later opens
+// (and reset()) still fire normally.
+function watchTerminalAppearance(predicate, action, opts = {}) {
   let seen = new WeakSet();
-  const scan = () => {
+  const scan = (silent = false) => {
     for (const t of vscode.window.terminals) {
       if (seen.has(t) || !predicate(t)) continue;
       seen.add(t); // latch BEFORE action: guards re-entrancy (e.g. action calls term.show())
+      if (silent) continue; // latch only — a revived tab whose commands already ran
       try {
         action(t);
       } catch (e) {
@@ -75,7 +82,7 @@ function watchTerminalAppearance(predicate, action) {
       }
     }
   };
-  scan(); // initial scan catches a tab that already exists at activation
+  scan(opts.skipInitial === true); // initial scan catches a tab that already exists at activation
   const subs = [
     vscode.window.onDidOpenTerminal,
     vscode.window.onDidCloseTerminal,
@@ -164,6 +171,8 @@ function fireEvent(name) {
 // the query string becomes the `params` object. Add a signal by adding one key here —
 // each is `(params, uri) => void | Promise<void>`. Keep handlers idempotent: a deep link
 // may be delivered more than once, and several specs may receive the same broadcast.
+let streamOutput = null; // the "vsterm: stream" OutputChannel (created on first `stream` signal)
+
 const signals = {
   // reload-css: make a live edit to User/vsterm.css visible. The CSS is inlined into the
   // managed workbench.html at launch (not read at runtime), so we must (1) re-run the patch
@@ -182,7 +191,37 @@ const signals = {
       ? vscode.commands.executeCommand(params.id, params.arg)
       : vscode.commands.executeCommand(params.id);
   },
+
+  // stream: append a line of text to the "vsterm: stream" Output channel (and reveal it). Backs
+  //   `<cmd> | vsterm <spec> --stream` — one signal per stdin line.
+  //   vscode://vsterm.vsterm-automation/stream?text=<line>
+  stream: (params) => {
+    if (params.text === undefined) return;
+    streamOutput = streamOutput || vscode.window.createOutputChannel("vsterm: stream");
+    streamOutput.appendLine(params.text);
+    streamOutput.show(true); // reveal the Output view, keep editor focus
+  },
+
+  // stream-toast: show a countdown notification, then hide the Output panel after `after` seconds
+  //   (default 7). Backs the `--toast` flag. Cancel the notification to keep the panel open.
+  //   vscode://vsterm.vsterm-automation/stream-toast?after=7
+  "stream-toast": (params) => streamHideCountdown(parseInt(params.after, 10) || 7),
 };
+
+// Show a Notification with a live countdown, then close the panel (hides the Output view). Cancellable.
+function streamHideCountdown(seconds) {
+  vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: "vsterm: hiding stream output", cancellable: true },
+    async (progress, token) => {
+      for (let s = seconds; s > 0; s--) {
+        if (token.isCancellationRequested) return;
+        progress.report({ message: `${s}s…`, increment: 100 / seconds });
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      if (!token.isCancellationRequested) vscode.commands.executeCommand("workbench.action.closePanel");
+    }
+  );
+}
 
 function registerUriHandler(context) {
   context.subscriptions.push(
@@ -219,12 +258,23 @@ async function repatchCss() {
   }
 }
 
+// globalState flag, set just before reload-css reloads the window. On a PERSIST spec the named tabs
+// are revived across the reload with their shells (and command history) intact — so on the next
+// activation we must NOT re-send their automation/convention commands, or each live shell gets the
+// command a second time. It's a one-shot: the next activate() reads it, suppresses only the initial
+// fire for already-present tabs, and clears it. (globalState survives the reload; in-memory state
+// does not.)
+const CSS_RELOAD_KEY = "vsterm.cssReloadRevival";
+
 // Re-patch, then RELOAD the window so the renderer re-fetches workbench.html. The blunt escape hatch:
 // it restarts non-persist shells (enablePersistentSessions:false), so it's reserved for the manual
 // `reload-css` signal/command/keybinding/vsterm.events — and is the only way to apply edits to the
 // injected JS (hover / live-css), which can't hot-swap. Auto-on-save uses repatchCss (no reload).
 async function reloadCss() {
   if (!(await repatchCss())) return;
+  // Persist specs revive their tabs across this reload — flag it so the next activation doesn't
+  // re-fire automation into shells that already ran it (await: the memento write must land first).
+  if (_ctx) await _ctx.globalState.update(CSS_RELOAD_KEY, true);
   await vscode.commands.executeCommand("workbench.action.reloadWindow");
 }
 
@@ -252,6 +302,44 @@ function registerCssWatcher(context) {
   context.subscriptions.push(watcher, {
     dispose: () => timer && clearTimeout(timer),
   });
+}
+
+// Watch THIS window's spec source file and notify when it's edited on disk (e.g. by `vsterm set`,
+// `vsterm edit`, or hand-editing) — with advice to relaunch, since most spec changes (layout, theme,
+// terminal env, title) only take effect on a fresh launch. The absolute path + spec name are baked
+// into the workspace settings by build-specs (vsterm.specFile / vsterm.specName). Gated by
+// vsterm.specChangeNotify (default on). The file lives outside the workspace, so we watch it via a
+// base-Uri RelativePattern (like the CSS watcher).
+function registerSpecWatcher(context) {
+  const cfg = vscode.workspace.getConfiguration("vsterm");
+  if (!cfg.get("specChangeNotify")) return;
+  const file = cfg.get("specFile");
+  if (!file) return; // workspace built before specFile injection — nothing to watch
+  const name = cfg.get("specName") || path.basename(file).replace(/\.json$/, "");
+  const dir = vscode.Uri.file(path.dirname(file));
+  const watcher = vscode.workspace.createFileSystemWatcher(
+    new vscode.RelativePattern(dir, path.basename(file))
+  );
+  let timer = null;
+  const notify = () => {
+    if (timer) clearTimeout(timer); // debounce: a save can fire onDidChange more than once
+    timer = setTimeout(() => {
+      timer = null;
+      vscode.window
+        .showInformationMessage(
+          `vsterm: spec '${name}' was edited — relaunch to apply it (vsterm restart ${name}). ` +
+            `Reload Window applies most settings; a full relaunch is the reliable way.`,
+          "Reload Window"
+        )
+        .then((pick) => {
+          if (pick === "Reload Window")
+            vscode.commands.executeCommand("workbench.action.reloadWindow");
+        });
+    }, 250);
+  };
+  watcher.onDidChange(notify);
+  watcher.onDidCreate(notify);
+  context.subscriptions.push(watcher, { dispose: () => timer && clearTimeout(timer) });
 }
 
 // --- tab-name persistence (by POSITION, survives a full-instance restart) -----
@@ -378,6 +466,108 @@ async function restoreNames() {
 // runs its commands. The view's visibility is gated in package.json by `when:
 // config.vsterm.automationBar` (the per-spec setting, evaluated directly), so the activity-bar
 // container appears only for opted-in specs — no context key / activation-timing needed.
+// Icon resolver: prefer a shipped Tabler SVG (extension/media/icons/<name>-{light,dark}.svg — MIT,
+// see that dir's ATTRIBUTION) and fall back to a built-in codicon if it's not present. A file-URI SVG
+// is NOT auto-themed by VS Code (unlike a codicon), so we ship light/dark variants (dark/light stroke)
+// and hand both to iconPath, letting VS Code pick by theme. Works for tree items AND terminal icons.
+const ICON_DIR = path.join(VSTERM_ROOT, "extension", "media", "icons");
+function icon(name, fallbackCodicon) {
+  try {
+    const light = path.join(ICON_DIR, `${name}-light.svg`);
+    const dark = path.join(ICON_DIR, `${name}-dark.svg`);
+    if (fs.existsSync(light) && fs.existsSync(dark)) {
+      return { light: vscode.Uri.file(light), dark: vscode.Uri.file(dark) };
+    }
+  } catch (_) {}
+  return new vscode.ThemeIcon(fallbackCodicon);
+}
+
+// The Operations + Geometry>Window submenus come from the SHARED Toolbox model (User/vsterm-toolbox.js)
+// — the SAME ActionMaps the injected grids read — so the tree menu and the grids are ONE definition
+// and never drift. Each model action becomes an op below.
+const TOOLBOX_MODEL = (() => {
+  try { return require(path.join(VSTERM_ROOT, "User", "vsterm-toolbox.js")); }
+  catch (e) { console.error("vsterm: could not load toolbox model —", e.message); return { actionMaps: [] }; }
+})();
+const actionMap = (id) => (TOOLBOX_MODEL.actionMaps || []).find((m) => m.id === id) || { actions: [], groups: [] };
+// Geometry>Window items — each action is a place op (`category: "window"`).
+const windowOps = () =>
+  actionMap("window").actions.map((a) => ({
+    category: "window", label: a.label, tabler: a.tabler, icon: "layout",
+    source: `CLI: vsterm place <spec> ${a.arg}`,
+    command: a.command, args: a.arg !== undefined ? [a.arg] : undefined,
+    tip: a.tip || `Snap this window: ${a.label} — vsterm place … ${a.arg}.`,
+  }));
+// Operations items — `category` (vsterm/vscode/fleet) is the group the action belongs to.
+const OPERATIONS_MAP = actionMap("operations");
+const opGroupOf = (actionId) => {
+  const g = (OPERATIONS_MAP.groups || []).find((gr) => gr.actions.indexOf(actionId) >= 0);
+  return g ? g.id : "vsterm";
+};
+const operationsOps = () =>
+  OPERATIONS_MAP.actions.map((a) => ({
+    category: opGroupOf(a.id), label: a.label, tabler: a.tabler, icon: "gear",
+    source: `command: ${a.command}`,
+    command: a.command, args: a.arg !== undefined ? [a.arg] : undefined,
+    tip: a.tip || a.label,
+  }));
+
+// --- restart / reload + geometry OPERATIONS shown in the Automation tree -----------------------
+// The VSTERM / VSCODE / FLEET ops and the WINDOW place ops are all GENERATED from the shared model
+// (operationsOps() / windowOps() above). Only PANEL (editor-group moves — not a toolbox ActionMap)
+// stays hardcoded here.
+const OPS = [
+  ...operationsOps(),   // VSTERM / VSCODE / FLEET, from the Operations ActionMap
+  ...windowOps(),        // WINDOW place ops, from the Window ActionMap
+
+  // PANEL: the WINDOW submenu's twin, but acting INSIDE the window — it moves the ACTIVE editor group
+  // (the one holding the active tab) toward a region of the editor grid via VS Code's own move
+  // commands. Same box-align-* glyphs; each carries its region as `args` for vsterm.ops.panel.
+  { category: "panel", label: "Top left", tabler: "box-align-top-left", icon: "layout", source: "VS Code: moveActiveEditorGroup Up+Left",
+    command: "vsterm.ops.panel", args: ["top-left"],
+    tip: "Move the active editor group (the active tab's) toward the TOP-LEFT of the editor grid." },
+  { category: "panel", label: "Top", tabler: "box-align-top", icon: "layout", source: "VS Code: moveActiveEditorGroupUp",
+    command: "vsterm.ops.panel", args: ["top"],
+    tip: "Move the active editor group (the active tab's) UP in the editor grid." },
+  { category: "panel", label: "Top right", tabler: "box-align-top-right", icon: "layout", source: "VS Code: moveActiveEditorGroup Up+Right",
+    command: "vsterm.ops.panel", args: ["top-right"],
+    tip: "Move the active editor group (the active tab's) toward the TOP-RIGHT of the editor grid." },
+  { category: "panel", label: "Bottom left", tabler: "box-align-bottom-left", icon: "layout", source: "VS Code: moveActiveEditorGroup Down+Left",
+    command: "vsterm.ops.panel", args: ["bottom-left"],
+    tip: "Move the active editor group (the active tab's) toward the BOTTOM-LEFT of the editor grid." },
+  { category: "panel", label: "Bottom", tabler: "box-align-bottom", icon: "layout", source: "VS Code: moveActiveEditorGroupDown",
+    command: "vsterm.ops.panel", args: ["bottom"],
+    tip: "Move the active editor group (the active tab's) DOWN in the editor grid." },
+  { category: "panel", label: "Bottom right", tabler: "box-align-bottom-right", icon: "layout", source: "VS Code: moveActiveEditorGroup Down+Right",
+    command: "vsterm.ops.panel", args: ["bottom-right"],
+    tip: "Move the active editor group (the active tab's) toward the BOTTOM-RIGHT of the editor grid." },
+];
+
+// The submenus, in display order. `group` assigns each to a top-level tree: "operations" (restart /
+// reload / fleet actions) or "geometry" (window + editor-group placement). A submenu is shown only
+// if it has at least one op.
+const OPS_CATEGORIES = [
+  { key: "vsterm", group: "operations", label: "VS Term", tabler: "settings", codicon: "settings-gear",
+    tip: "vsterm CLI + extension actions for THIS spec/instance" },
+  { key: "vscode", group: "operations", label: "VS Code", tabler: "vscode", codicon: "window",
+    tip: "VS Code's own native restart / reload actions" },
+  { key: "fleet", group: "operations", label: "Fleet", tabler: "fleet", codicon: "multiple-windows",
+    tip: "Actions across ALL vsterm windows (the fleet)" },
+  { key: "window", group: "geometry", label: "Window", tabler: "box-align-top-left", codicon: "layout",
+    tip: "Snap THIS window to a region of its monitor", collapsed: true },
+  { key: "panel", group: "geometry", label: "Panel", tabler: "box-align-bottom-right", codicon: "layout",
+    tip: "Move the active editor group within the editor grid", collapsed: true },
+];
+
+function opItem(op) {
+  const it = new vscode.TreeItem(op.label, vscode.TreeItemCollapsibleState.None);
+  it.iconPath = icon(op.tabler, op.icon);
+  it.tooltip = new vscode.MarkdownString(`${op.tip}\n\n_${op.source}_`);
+  it.command = { command: op.command, title: op.label, arguments: op.args };
+  it.contextValue = "vsterm-op";
+  return it;
+}
+
 class AutomationBarProvider {
   constructor() {
     this._changed = new vscode.EventEmitter();
@@ -389,25 +579,304 @@ class AutomationBarProvider {
   getTreeItem(item) {
     return item;
   }
-  getChildren() {
-    return Object.keys(automationMap()).map((name) => {
-      const item = new vscode.TreeItem(name, vscode.TreeItemCollapsibleState.None);
-      if (findTerminal(name)) {
-        // tab exists -> clicking FOCUSES it (createAutomationTab focuses an existing tab). The
-        // filled-check icon distinguishes "running" from the idle ▶, but the row stays interactive.
-        item.iconPath = new vscode.ThemeIcon("pass-filled", new vscode.ThemeColor("charts.green"));
-        item.description = "running";
-        item.tooltip = `Focus "${name}"`;
-        item.contextValue = "running";
-        item.command = { command: "vsterm.automationBar.createTab", title: "Focus", arguments: [name] };
-      } else {
-        item.iconPath = new vscode.ThemeIcon("play");
-        item.tooltip = `Create "${name}" tab and run its automation`;
-        item.contextValue = "idle";
-        item.command = { command: "vsterm.automationBar.createTab", title: "Create", arguments: [name] };
+  getChildren(element) {
+    if (element && element.__vstermGroup) {
+      const g = element.__vstermGroup;
+      if (g === "tabs") return tabItems();
+      if (g === "pyenvs") return pyenvItems();
+      if (g === "ops" || g === "geometry") return opsSubgroups(g); // top-level -> its submenus
+      if (g.startsWith("ops:")) {             // a submenu -> its ops
+        const cat = g.slice("ops:".length);
+        return OPS.filter((o) => o.category === cat).map(opItem);
       }
-      return item;
-    });
+      return [];
+    }
+    // three collapsible action-groups, each with a header icon; blank spacer rows (no icon => no chip
+    // styling, see vsterm.css) put a visible GAP between them.
+    return [
+      groupNode("tabs", "Tab automation", icon("terminal", "terminal"), "Expanded",
+        "Named terminal tabs from this spec's `automation` map — click to create or focus one"),
+      spacerRow(),
+      groupNode("pyenvs", "Pyenvs", icon("python", "library"), "Collapsed",
+        "Known pyenv environments — click one to open a NEW terminal tab activated in it"),
+      spacerRow(),
+      groupNode("ops", "Operations", icon("settings", "settings-gear"), "Expanded",
+        "Restart / reload operations — from the vsterm CLI, this extension, and VS Code"),
+      spacerRow(),
+      groupNode("geometry", "Geometry", icon("box-align-top-left", "layout"), "Expanded",
+        "Placement — snap THIS window to its monitor, or move the active editor group in the grid"),
+    ];
+  }
+}
+
+// the submenus under a top-level group ("ops" -> operations, "geometry"): vsterm / VS Code / Fleet,
+// or Window / Panel. Each is a collapsible header over its ops; rendered only if it actually has ops,
+// so an empty category just disappears.
+function opsSubgroups(topKey) {
+  const group = topKey === "ops" ? "operations" : topKey; // node key "ops" maps to group "operations"
+  return OPS_CATEGORIES
+    .filter((c) => c.group === group && OPS.some((o) => o.category === c.key))
+    .map((c) => groupNode(`ops:${c.key}`, c.label, icon(c.tabler, c.codicon), c.collapsed ? "Collapsed" : "Expanded", c.tip));
+}
+
+function groupNode(key, label, iconPath, state, tip) {
+  const g = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState[state]);
+  g.__vstermGroup = key;
+  g.iconPath = iconPath;
+  g.contextValue = "vsterm-group";
+  g.tooltip = tip;
+  return g;
+}
+
+function spacerRow() {
+  // an empty, icon-less row — renders as a gap; the chip styling is scoped to rows WITH a codicon.
+  const s = new vscode.TreeItem(" ", vscode.TreeItemCollapsibleState.None);
+  s.contextValue = "vsterm-spacer";
+  return s;
+}
+
+// the "TAB AUTOMATION" group: one row per automation-map tab name (create when idle, focus when live)
+function tabItems() {
+  return Object.keys(automationMap()).map((name) => {
+    const item = new vscode.TreeItem(name, vscode.TreeItemCollapsibleState.None);
+    if (findTerminal(name)) {
+      item.iconPath = new vscode.ThemeIcon("pass-filled", new vscode.ThemeColor("charts.green"));
+      item.description = "running";
+      item.tooltip = `Focus "${name}"`;
+      item.contextValue = "running";
+      item.command = { command: "vsterm.automationBar.createTab", title: "Focus", arguments: [name] };
+    } else {
+      item.iconPath = icon("play", "play");
+      item.tooltip = `Create "${name}" tab and run its automation`;
+      item.contextValue = "idle";
+      item.command = { command: "vsterm.automationBar.createTab", title: "Create", arguments: [name] };
+    }
+    return item;
+  });
+}
+
+// the "PYENVS" group: known pyenv environments; clicking opens a NEW terminal tab activated in one.
+let pyenvList = [];
+let pyenvLoaded = false;
+function loadPyenvs(done) {
+  // a login shell so the user's pyenv init/shims are on PATH; `versions --bare` lists versions AND
+  // virtualenvs (both activatable via `pyenv shell`). Best-effort + cached; no-op if pyenv is absent.
+  cp.execFile(
+    "bash",
+    ["-lc", "command -v pyenv >/dev/null 2>&1 && pyenv versions --bare 2>/dev/null || true"],
+    { timeout: 5000 },
+    (_err, stdout) => {
+      pyenvList = String(stdout || "").split("\n").map((s) => s.trim()).filter(Boolean)
+        // drop "system" sub-envs (`<semver>/envs/...`); keep only the bare root versions.
+        .filter((name) => !name.includes("/"));
+      pyenvLoaded = true;
+      if (done) done();
+    }
+  );
+}
+function pyenvItems() {
+  if (!pyenvList.length) {
+    const hint = new vscode.TreeItem(pyenvLoaded ? "no pyenvs found" : "loading…",
+      vscode.TreeItemCollapsibleState.None);
+    hint.iconPath = new vscode.ThemeIcon(pyenvLoaded ? "circle-slash" : "loading~spin");
+    hint.tooltip = pyenvLoaded
+      ? "`pyenv versions` returned nothing — is pyenv installed and initialised in your shell?"
+      : "Listing pyenv environments…";
+    return [hint];
+  }
+  return pyenvList.map((name) => {
+    const it = new vscode.TreeItem(name, vscode.TreeItemCollapsibleState.None);
+    it.iconPath = icon("python", "symbol-namespace");
+    it.tooltip = `Open a new terminal tab activated in pyenv "${name}"  (pyenv shell ${name})`;
+    it.command = { command: "vsterm.ops.pyenv", title: "Activate", arguments: [name] };
+    return it;
+  });
+}
+function openPyenvTerminal(name) {
+  if (!name) return;
+  const term = vscode.window.createTerminal({
+    name: name,
+    cwd: specCwd(),
+    iconPath: icon("python", "symbol-namespace"), // Tabler python glyph on the terminal tab
+    location: { viewColumn: vscode.ViewColumn.Active }, // a new editor-terminal tab in the active group
+  });
+  term.show();
+  term.sendText(`pyenv shell ${name}`, true); // activate the selected env in the fresh shell
+}
+
+// Resolve + run the vsterm CLI. The stable shim ~/.vsterm/bin/vsterm execs the right interpreter, so
+// it works regardless of the extension host's PATH/venv (see vsterm.paths.write_cli_shims).
+function vstermBin() {
+  const home = process.env.VSTERM_HOME || path.join(os.homedir(), ".vsterm");
+  return path.join(home, "bin", "vsterm");
+}
+
+async function rebuildSpecs() {
+  try {
+    await execFile(vstermBin(), ["build"]);
+    vscode.window.showInformationMessage("vsterm: workspaces rebuilt — reload or relaunch to apply.");
+  } catch (e) {
+    vscode.window.showErrorMessage(`vsterm build failed: ${e.message}`);
+  }
+}
+
+// Relaunch THIS instance via `vsterm restart <name>`. Critical: this window runs in its own systemd
+// cgroup scope, and the restart tears that scope down — which would kill a child spawned normally (or
+// even setsid'd, since a cgroup is inescapable). So we launch the restart in its OWN scope via
+// `systemd-run --user --scope` when available (it survives our teardown), falling back to `setsid`
+// where there's no cgroup anchor (then stop only reaps argv-tagged code procs, so a detached restart
+// survives). Fire-and-forget + unref so we don't hold the dying ext host.
+async function relaunchSpec() {
+  const name = vscode.workspace.getConfiguration("vsterm").get("specName");
+  if (!name) {
+    vscode.window.showWarningMessage("vsterm: this window has no spec name — can't relaunch from here.");
+    return;
+  }
+  const pick = await vscode.window.showWarningMessage(
+    `Relaunch '${name}'? This restarts the whole instance — the terminals and anything running in them are killed.`,
+    { modal: true }, "Relaunch"
+  );
+  if (pick !== "Relaunch") return;
+  const vsterm = vstermBin();
+  let cmd, args;
+  try {
+    cp.execFileSync("systemd-run", ["--user", "--version"], { stdio: "ignore" }); // available?
+    cmd = "systemd-run";
+    args = ["--user", "--scope", "--quiet", "--collect", "--", vsterm, "restart", name];
+  } catch (_) {
+    cmd = "setsid"; // no user systemd manager — detach into a new session instead
+    args = [vsterm, "restart", name];
+  }
+  try {
+    const child = cp.spawn(cmd, args, { detached: true, stdio: "ignore" });
+    child.unref();
+  } catch (e) {
+    vscode.window.showErrorMessage(`vsterm relaunch failed to spawn: ${e.message}`);
+  }
+}
+
+// FLEET op: cascade every open vsterm window via `vsterm --organize` (xdotool under the hood). Quick
+// and non-destructive — nothing restarts — so we just run it and surface the CLI's summary line.
+async function organizeFleet() {
+  try {
+    const { stdout } = await execFile(vstermBin(), ["--organize"]);
+    const summary = String(stdout || "").trim().split("\n").pop() || "windows organized";
+    vscode.window.showInformationMessage(`vsterm: ${summary}`);
+  } catch (e) {
+    vscode.window.showErrorMessage(`vsterm --organize failed: ${e.message}`);
+  }
+}
+
+// Open THIS running instance's spec definition file in the editor. build-specs bakes the absolute
+// path into the workspace settings as vsterm.specFile.
+async function editSpec() {
+  const file = vscode.workspace.getConfiguration("vsterm").get("specFile");
+  if (!file) {
+    vscode.window.showWarningMessage("vsterm: no spec file recorded for this window (rebuild the workspace).");
+    return;
+  }
+  try {
+    await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(file));
+  } catch (e) {
+    vscode.window.showErrorMessage(`vsterm: couldn't open spec file — ${e.message}`);
+  }
+}
+
+// Dashboard view: resize every vsterm window to quarter size and explode them toward the screen
+// corners with minimal overlap (vsterm dashboard). See vsterm/organize.py dashboard().
+async function dashboardFleet() {
+  try {
+    const { stdout } = await execFile(vstermBin(), ["dashboard"]);
+    const summary = String(stdout || "").trim().split("\n").pop() || "windows exploded to corners";
+    vscode.window.showInformationMessage(`vsterm: ${summary}`);
+  } catch (e) {
+    vscode.window.showErrorMessage(`vsterm dashboard failed: ${e.message}`);
+  }
+}
+
+// FLEET op: read-only status across the whole fleet. The table is multi-line, so drop it into an
+// output channel rather than a one-line toast.
+let fleetOutput = null;
+async function fleetStatus() {
+  try {
+    const { stdout, stderr } = await execFile(vstermBin(), ["stat", "--all"]);
+    fleetOutput = fleetOutput || vscode.window.createOutputChannel("vsterm: fleet");
+    fleetOutput.clear();
+    fleetOutput.append(String(stdout || stderr || "").trimEnd() + "\n");
+    fleetOutput.show(true); // preserve editor focus
+  } catch (e) {
+    vscode.window.showErrorMessage(`vsterm stat failed: ${e.message}`);
+  }
+}
+
+// FLEET op: sweep leaked code/terminal processes left behind across the fleet. Only reaps orphans,
+// so it's safe to run without confirmation; surface the CLI's last summary line.
+async function fleetSweep() {
+  try {
+    const { stdout } = await execFile(vstermBin(), ["doctor", "--processes"]);
+    const summary = String(stdout || "").trim().split("\n").pop() || "processes swept";
+    vscode.window.showInformationMessage(`vsterm: ${summary}`);
+  } catch (e) {
+    vscode.window.showErrorMessage(`vsterm doctor --processes failed: ${e.message}`);
+  }
+}
+
+// FLEET op: stop EVERY running instance (`vsterm stop` with no name). Destructive — kills terminals
+// fleet-wide — so confirm modally first, mirroring relaunchSpec.
+async function fleetStop() {
+  const pick = await vscode.window.showWarningMessage(
+    "Stop ALL vsterm windows? This kills the terminals and anything running in them across the whole fleet.",
+    { modal: true }, "Stop all"
+  );
+  if (pick !== "Stop all") return;
+  try {
+    const { stdout } = await execFile(vstermBin(), ["stop"]);
+    const summary = String(stdout || "").trim().split("\n").pop() || "fleet stopped";
+    vscode.window.showInformationMessage(`vsterm: ${summary}`);
+  } catch (e) {
+    vscode.window.showErrorMessage(`vsterm stop failed: ${e.message}`);
+  }
+}
+
+// WINDOW op: snap THIS window to a region of its monitor via `vsterm place <thisSpec> <region>`.
+// Reuses the organize discovery/move machinery in the CLI; surfaces its summary line.
+async function placeWindow(region) {
+  const name = vscode.workspace.getConfiguration("vsterm").get("specName");
+  if (!name) {
+    vscode.window.showWarningMessage("vsterm: this window has no spec name — can't place it from here.");
+    return;
+  }
+  try {
+    const { stdout } = await execFile(vstermBin(), ["place", name, region]);
+    const summary = String(stdout || "").trim().split("\n").pop() || `window → ${region}`;
+    vscode.window.showInformationMessage(`vsterm: ${summary}`);
+  } catch (e) {
+    vscode.window.showErrorMessage(`vsterm place ${region} failed: ${e.message}`);
+  }
+}
+
+// PANEL op: move the ACTIVE editor group (VS Code's "active editor group" IS the one holding the
+// active tab) toward a region of the editor grid. Corners are two moves (vertical then horizontal);
+// a move that hits the edge of the grid is a harmless no-op, so the diagonal still lands. All native
+// VS Code commands — no CLI, no window manager. Mirrors the WINDOW submenu's box-align regions.
+const PANEL_MOVES = {
+  "top-left": ["workbench.action.moveActiveEditorGroupUp", "workbench.action.moveActiveEditorGroupLeft"],
+  "top": ["workbench.action.moveActiveEditorGroupUp"],
+  "top-right": ["workbench.action.moveActiveEditorGroupUp", "workbench.action.moveActiveEditorGroupRight"],
+  "bottom-left": ["workbench.action.moveActiveEditorGroupDown", "workbench.action.moveActiveEditorGroupLeft"],
+  "bottom": ["workbench.action.moveActiveEditorGroupDown"],
+  "bottom-right": ["workbench.action.moveActiveEditorGroupDown", "workbench.action.moveActiveEditorGroupRight"],
+};
+async function moveActiveGroup(region) {
+  const cmds = PANEL_MOVES[region];
+  if (!cmds) return;
+  // Focus the active editor group first so the move targets it even if focus is in a terminal or the
+  // side bar (the "active editor group" is the active tab's group regardless, but this keeps it crisp).
+  try {
+    await vscode.commands.executeCommand("workbench.action.focusActiveEditorGroup");
+    for (const c of cmds) await vscode.commands.executeCommand(c);
+  } catch (e) {
+    vscode.window.showErrorMessage(`vsterm: move editor group ${region} failed: ${e.message}`);
   }
 }
 
@@ -467,6 +936,14 @@ function activate(context) {
     })
   );
   registerCssWatcher(context); // auto reload-css on User/vsterm.css save
+  registerSpecWatcher(context); // notify (with relaunch advice) when this window's spec file changes
+
+  // One-shot: did reload-css just revive this window's tabs? If so, suppress the INITIAL automation/
+  // convention fire for tabs that already exist (their shells already ran the commands) — re-sending
+  // would double them up. Consume + clear immediately so it only affects this activation; later tab
+  // opens and the manual re-run commands still fire normally.
+  const cssRevived = _ctx.globalState.get(CSS_RELOAD_KEY, false);
+  if (cssRevived) _ctx.globalState.update(CSS_RELOAD_KEY, false);
 
   // Use 1 — vsterm.conventions: global, case-insensitive tab name -> commands (package.json
   // defaults: automation -> process-compose, robot -> claude). Fires when the tab appears.
@@ -476,7 +953,8 @@ function activate(context) {
     const lc = name.toLowerCase();
     const w = watchTerminalAppearance(
       (t) => t.name.toLowerCase() === lc,
-      (t) => runConvention(name, cmds, t)
+      (t) => runConvention(name, cmds, t),
+      { skipInitial: cssRevived }
     );
     D.push(w);
     return w;
@@ -487,12 +965,16 @@ function activate(context) {
   const map = automationMap();
   const mapWatchers = Object.keys(map).map((name) => {
     const cmds = Array.isArray(map[name]) ? map[name] : [map[name]];
+    // A revived tab present at activation isn't re-fired, but it IS present — count it so drift
+    // detection below doesn't falsely warn that its terminal is missing.
+    if (cssRevived && findTerminal(name)) fired.add(name);
     const w = watchTerminalAppearance(
       (t) => t.name === name,
       (t) => {
         cmds.forEach((c) => t.sendText(String(c), true));
         fired.add(name);
-      }
+      },
+      { skipInitial: cssRevived }
     );
     D.push(w);
     return w;
@@ -534,6 +1016,18 @@ function activate(context) {
   D.push(vscode.window.registerTreeDataProvider("vsterm.automationBar", automationBar));
   D.push(vscode.commands.registerCommand("vsterm.automationBar.createTab", createAutomationTab));
   D.push(vscode.commands.registerCommand("vsterm.automationBar.refresh", () => automationBar.refresh()));
+  D.push(vscode.commands.registerCommand("vsterm.ops.rebuild", rebuildSpecs)); // bottom-of-bar ops
+  D.push(vscode.commands.registerCommand("vsterm.ops.relaunch", relaunchSpec));
+  D.push(vscode.commands.registerCommand("vsterm.ops.editSpec", editSpec)); // VSTERM: open this spec's file
+  D.push(vscode.commands.registerCommand("vsterm.ops.organize", organizeFleet)); // FLEET: cascade windows
+  D.push(vscode.commands.registerCommand("vsterm.ops.dashboard", dashboardFleet)); // FLEET: explode to quarter corners
+  D.push(vscode.commands.registerCommand("vsterm.ops.fleetStatus", fleetStatus)); // FLEET: stat --all
+  D.push(vscode.commands.registerCommand("vsterm.ops.fleetSweep", fleetSweep)); // FLEET: doctor --processes
+  D.push(vscode.commands.registerCommand("vsterm.ops.fleetStop", fleetStop)); // FLEET: stop all
+  D.push(vscode.commands.registerCommand("vsterm.ops.place", placeWindow)); // WINDOW: snap to a region
+  D.push(vscode.commands.registerCommand("vsterm.ops.panel", moveActiveGroup)); // PANEL: move active group
+  D.push(vscode.commands.registerCommand("vsterm.ops.pyenv", openPyenvTerminal));
+  loadPyenvs(() => automationBar.refresh()); // populate the PYENVS group (async, cached)
   // vsterm layouts hide the side bar, so a registered view never shows on its own. For an
   // opted-in spec, reveal it on launch (opens the side bar to the Automation view). `<viewId>.focus`
   // is auto-registered by VS Code for contributed views.

@@ -257,6 +257,40 @@ def test_theme_injects_quadrant_driver_colors_into_color_customizations():
     assert "titleBar.activeBackground" in cc     # title-bar color still present alongside
 
 
+def test_tab_heat_map_flag_adds_title_marker_and_forces_dom_renderer():
+    obj = layout.workspace_obj({"cwd": "/tmp/x", "terminals_per_quad": 1, "name": "demo", "tab_heat_map": True})
+    s = obj["settings"]
+    assert layout.HEAT_MARK in s["window.title"]                     # gates User/vsterm-heat.js
+    assert s["window.title"].rstrip().endswith("${rootName}")        # focus matcher still intact
+    assert s["terminal.integrated.gpuAcceleration"] == "off"         # DOM renderer -> output observable
+
+
+def test_no_heat_means_no_marker_or_gpu_key():
+    s = layout.workspace_obj({"cwd": "/tmp/x", "terminals_per_quad": 1, "name": "demo"})["settings"]
+    assert layout.HEAT_MARK not in s["window.title"]
+    assert "terminal.integrated.gpuAcceleration" not in s
+
+
+def test_heat_and_focus_hover_markers_coexist():
+    s = layout.workspace_obj(
+        {"cwd": "/tmp/x", "terminals_per_quad": 1, "name": "demo",
+         "tab_heat_map": True, "focus_on_hover": True})["settings"]
+    assert layout.HEAT_MARK in s["window.title"] and layout.FOCUS_HOVER_MARK in s["window.title"]
+    assert layout.HEAT_MARK != layout.FOCUS_HOVER_MARK              # distinct codepoints
+    assert s["window.title"].rstrip().endswith("${rootName}")
+
+
+def test_spec_identity_injected_for_the_extension():
+    # the extension watches vsterm.specFile and labels its notice with vsterm.specName
+    s = layout.workspace_obj({"cwd": "/tmp/x", "terminals_per_quad": 1, "name": "demo"},
+                             src="/home/u/.vsterm/specs/demo.json")["settings"]
+    assert s["vsterm.specName"] == "demo"
+    assert s["vsterm.specFile"] == "/home/u/.vsterm/specs/demo.json"
+    # no src -> name still present, file omitted (older/queryless callers)
+    s2 = layout.workspace_obj({"cwd": "/tmp/x", "terminals_per_quad": 1, "name": "demo"})["settings"]
+    assert s2["vsterm.specName"] == "demo" and "vsterm.specFile" not in s2
+
+
 def test_nord_is_a_full_theme_amber_is_accent_only():
     from vsterm import themes
     nord = themes.theme_customizations("nord")

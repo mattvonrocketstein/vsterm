@@ -117,6 +117,72 @@ def c_edit(rest):
     return _then_build(rc)  # regenerate the workspace from the (possibly) edited spec
 
 
+def _set_help(current=None):
+    """List the settable spec fields (reflected from the Spec schema), with types + current values."""
+    from vsterm import spec as schema
+
+    console.print("[bold]vsterm set[/] <name> --<field> <value> …  — edit a spec's definition in place")
+    for name, fi in schema.settable_fields():
+        desc = fi.description or ""
+        if current is not None and name in current:
+            desc += f"   (now: {current[name]!r})"   # plain — _row renders without rich markup
+        _row(name, f"--{name} <{schema.type_label(name)}>", desc)
+    from vsterm.themes import theme_names
+
+    console.print(f"[muted]themes:[/] [name]{'  '.join(theme_names())}[/]")
+    return 0
+
+
+def c_set(rest):
+    """`vsterm set <name> --<field> <value> …` — edit a spec's definition in place (schema-checked),
+    then rebuild. Fields + types come from the typed Spec schema (vsterm/spec.py); a bare `--flag`
+    means true. `vsterm set --help` lists the fields; `vsterm set <name>` shows their current values."""
+    from vsterm import spec as schema
+    from vsterm.config import load_specs, write_spec
+    from pydantic import ValidationError
+
+    if not rest or rest[0] in ("-h", "--help"):
+        return _set_help()
+    name, args = rest[0], rest[1:]
+    spec = next((v for v in load_specs(str(ROOT))["specs"] if v.get("name") == name), None)
+    if spec is None:
+        return _say("bad", f"vsterm set: no spec '{name}' (see: vsterm list)") or 2
+    if not args:
+        return _set_help(current=spec)  # `vsterm set <name>` — show fields + current values
+
+    updates = {}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if not a.startswith("--"):
+            return _say("bad", f"vsterm set: expected --<field>, got '{a}'") or 2
+        key, _, inline = a[2:].partition("=")
+        val = inline if _ else None
+        if val is None and i + 1 < len(args) and not args[i + 1].startswith("--"):
+            val = args[i + 1]
+            i += 1
+        if not schema.is_settable(key):
+            fields = ", ".join(n for n, _ in schema.settable_fields())
+            return _say("bad", f"vsterm set: unknown field '{key}' — settable: {fields}") or 2
+        try:
+            updates[key] = schema.coerce(key, val)
+        except (ValueError, ValidationError) as e:
+            msg = e.errors()[0]["msg"] if isinstance(e, ValidationError) else str(e)
+            return _say("bad", f"vsterm set: --{key}: {msg}") or 2
+        i += 1
+
+    new = dict(spec)
+    new.update(updates)
+    path = write_spec(str(ROOT), name, new)
+    for k, v in updates.items():
+        _say("good", f"set {name}.{k} = {v!r}")
+    rc = _build_q()
+    if rc == 0:
+        _say("info", f"set: wrote {path}" + (f" — relaunch to apply (vsterm restart {name})"
+                                             if _running(name) else ""))
+    return rc
+
+
 def c_launch(rest):
     if not rest:
         return _say("bad", "usage: vsterm launch <name> [args…]") or 2
@@ -377,6 +443,75 @@ def c_extensions(rest):
     return ext_mod.main(rest or ["install"])
 
 
+def c_organize(rest):
+    """`vsterm organize [--step N] [--size PCT] [--dry-run]` — cascade all open vsterm windows."""
+    from vsterm import organize
+
+    return organize.main(rest)
+
+
+def c_place(rest):
+    """`vsterm place <spec> <region>` — snap one running window to a region of its monitor."""
+    from vsterm import organize
+
+    return organize.place_main(rest)
+
+
+def c_dashboard(rest):
+    """`vsterm dashboard` — resize every window to quarter size and explode them toward the corners."""
+    from vsterm import organize
+
+    return organize.dashboard_main(rest)
+
+
+def _poke_signal(code, sb, name, kvs):
+    """Fire one `vscode://` signal at a spec's sandbox instance (quietly)."""
+    from vsterm import signal as sig
+
+    uri = sig.build_uri(name, kvs)
+    subprocess.run([code, f"--user-data-dir={sb}", "--open-url", uri],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _live_sandbox(spec, verb):
+    """Resolve a running spec's sandbox + the managed code binary, or a (None, None, rc) error tuple."""
+    from vsterm import managed_code
+
+    code = managed_code.code_path()
+    if not code:
+        return None, None, _say("bad", f"{verb}: managed VS Code not set up — run `vsterm bootstrap code`") or 1
+    sb = paths.sandbox(spec)
+    if not paths._sandbox_running(sb):
+        return None, None, _say("warn", f"{verb}: '{spec}' not running") or 1
+    return code, sb, 0
+
+
+def c_stream(spec, toast=False):
+    """`… | vsterm <spec> --stream [--toast]` — pipe stdin, line by line, into the running instance's
+    Output view (the extension's `stream` signal). Each line is one deep-link poke. With `--toast`, a
+    7s countdown notification then hides the Output panel afterwards."""
+    code, sb, rc = _live_sandbox(spec, "stream")
+    if code is None:
+        return rc
+    n = 0
+    for raw in sys.stdin:
+        _poke_signal(code, sb, "stream", [f"text={raw.rstrip(chr(10))}"])
+        n += 1
+    if toast:
+        _poke_signal(code, sb, "stream-toast", ["after=7"])
+    return _say("good", f"stream: piped {n} line(s) to '{spec}' Output view"
+                        + (" (auto-hide in 7s)" if toast else "")) or 0
+
+
+def c_toast(spec):
+    """`vsterm <spec> --toast` — show a 7s countdown notification, then hide the Output panel."""
+    code, sb, rc = _live_sandbox(spec, "toast")
+    if code is None:
+        return rc
+    _poke_signal(code, sb, "stream-toast", ["after=7"])
+    return _say("good", f"toast: '{spec}' Output panel will hide in 7s") or 0
+
+
 def c_pc(rest):
     """`vsterm pc {up|attach|down|list|status} [dir]` — manage a project's process-compose stack."""
     from vsterm import pc
@@ -399,6 +534,7 @@ GROUPS = [
     ("spec ops (edit the definition)", [
         ("create", "<name> [--cwd DIR] [--terms N]", "scaffold a new spec, then build", c_create),
         ("edit", "<name>", "open the spec's definition in $EDITOR (alias: ed)", c_edit),
+        ("set", "<name> --<field> <val>…", "edit a spec field in place (schema-checked; --help lists fields)", c_set),
         ("copy", "<src> [dest]", "duplicate a spec definition (no capture)", _spec_op("copy")),
         ("move", "<src> <dest>", "rename a spec (alias: rename)", _spec_op("move")),
         ("thaw", "<src> [dest] [--no-capture|--no-launch]", "frozen -> thawed; live: snap+persist+relaunch", c_thaw),
@@ -409,6 +545,9 @@ GROUPS = [
         ("clean", "[name]", "prune regenerable caches (all if no name)", c_clean),
         ("destroy", "<name>", "drop only the SANDBOX (definition kept)", c_destroy),
         ("reseed", "<name>", "rebuild layout from recipe on next launch", c_reseed),
+        ("organize", "[--step N] [--size PCT] [--dry-run]", "cascade all open vsterm windows (alias: cascade)", c_organize),
+        ("dashboard", "[--dry-run]", "explode all windows to quarter-size screen corners", c_dashboard),
+        ("place", "<spec> <region> [--dry-run]", "snap a window to a region of its monitor (alias: snap-window)", c_place),
     ]),
     ("bridge ops (cross spec <-> sandbox)", [
         ("launch", "<name> [args…]", "spec -> sandbox: bootstrap + run (alias: run, start)", c_launch),
@@ -441,7 +580,8 @@ GROUPS = [
 ]
 
 ALIASES = {"rename": "move", "rm": "remove", "run": "launch", "start": "launch", "ls": "list",
-           "info": "version", "ed": "edit", "cap": "screenshot", "relaunch": "restart"}
+           "info": "version", "ed": "edit", "cap": "screenshot", "relaunch": "restart",
+           "cascade": "organize", "snap-window": "place"}
 
 # flat name -> (syntax, desc, handler)
 REGISTRY = {name: (syn, desc, fn) for _, rows in GROUPS for (name, syn, desc, fn) in rows}
@@ -495,18 +635,25 @@ def main(argv=None):
         return 0
     if argv[0] in ("--version", "-V"):  # `vsterm --version` -> JSON version/diagnostic data
         return c_version(["--json"])
+    if argv[0] == "--organize":  # `vsterm --organize` -> cascade open windows (flag form of `organize`)
+        return c_organize(argv[1:]) or 0
     cmd = ALIASES.get(argv[0], argv[0])
     entry = REGISTRY.get(cmd)
     if entry is None:
-        # `vsterm <spec>` shortcut -> launch it (mirrors `make <name>`), so a spec name isn't an error
+        # `vsterm <spec>` shortcut -> launch it (mirrors `make <name>`), so a spec name isn't an error.
+        # `… | vsterm <spec> --stream` instead pipes stdin into the running instance's Output view.
         if argv[0] in set(_spec_names()):
+            if "--stream" in argv[1:]:
+                return c_stream(argv[0], toast="--toast" in argv[1:]) or 0
+            if "--toast" in argv[1:]:
+                return c_toast(argv[0]) or 0
             return c_launch(argv) or 0  # forwards the name + any extra code args
         _say("bad", f"vsterm: unknown command '{argv[0]}' — try: vsterm help")
         return 2
     rest = argv[1:]
     # `vsterm <cmd> --help` for the simple commands (passthrough cmds forward it instead)
     if rest in (["-h"], ["--help"]) and cmd not in (
-        "launch", "restart", "recreate", "signal", "make", "build", "bootstrap", "extensions"
+        "launch", "restart", "recreate", "signal", "make", "build", "bootstrap", "extensions", "set"
     ):
         _cmd_help(cmd)
         return 0

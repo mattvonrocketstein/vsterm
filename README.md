@@ -125,6 +125,7 @@ vsterm                 # help: all commands
 vsterm list            # known specs (alias: ls)
 vsterm stat [name]     # status — state/layout/sandbox/running (all specs if no name)
 vsterm build           # regenerate workspaces from specs/*.json
+vsterm set <name> …    # edit a spec field in place: vsterm set qa --theme dracula --tab_heat_map true
 vsterm <name>          # bootstrap + launch a spec  (== vsterm launch <name>)
 vsterm restart <name>  # stop, then launch again
 vsterm stop [name]     # stop one spec's instance — or all if no name
@@ -182,6 +183,20 @@ Add a personal spec: `vsterm create <name>` (→ `~/.vsterm/specs`), then `vster
 existing personal spec out of the repo is just `mv specs/<name>.json ~/.vsterm/specs/` — discovery
 finds it in either place. Maintainers scaffold a *shipped demo* with `vsterm create <name> --repo`
 (or `copy … --repo`), which targets the repo's `specs/`.
+
+**Editing a spec:** open it in `$EDITOR` (`vsterm edit <name>`), or set fields in place from the CLI:
+
+```bash
+vsterm set qa --theme dracula --tab_heat_map true   # schema-checked; rebuilds the workspace
+vsterm set qa                                        # show every settable field + current value
+vsterm set --help                                    # list the fields (with types) and themes
+```
+
+The settable fields, their types, and validation come from a single typed schema
+(`vsterm/spec.py`, a pydantic model) that the CLI **reflects** over — so the flags stay in sync with
+what a spec actually supports. A running window **watches its own spec source file** and pops a
+notification (with relaunch advice) when the definition changes, since most edits only take effect on
+a fresh launch (toggle with the `vsterm.specChangeNotify` setting).
 
 **Per-spec identity:** each spec gets a **name label** in the window title
 (`<name> • …`) and a **colored title bar** (`titleBar.*`), so windows are easy to tell
@@ -575,7 +590,8 @@ Structure:
 - `tests/` — pytest smoke tests: `test_layout` (recipe), `test_cli` (build-specs),
   `test_state` (surgical reset + seed), `test_config` (JSON5), `test_console`. Run via `make test`.
 - `pyproject.toml` / `tox.ini` — packaging + test config. **Runtime deps:** `rich` (colored
-  output) and `json5` (non-strict config). The only SQL is `sqlite3` (Python stdlib).
+  output), `json5` (non-strict config), and `pydantic` (the typed Spec schema, `vsterm/spec.py`).
+  The only SQL is `sqlite3` (Python stdlib).
 
 Pattern for new tooling: put reusable logic in the `vsterm` package, expose it as a
 `[project.scripts]` entrypoint and a `make` target, and add a smoke test to lock it in.
