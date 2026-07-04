@@ -50,14 +50,19 @@
       "key": "ctrl+shift+right",
       "command": "workbench.action.nextEditor"
     },
-    // F2 renames the focused terminal's tab (these tabs ARE terminal editors). Scoped to
-    // terminalFocus so it only fires in a terminal; the rename prompt is the floating
-    // quick-input box (styled big in vsterm.css).
-    {
-      "key": "f2",
-      "command": "workbench.action.terminal.rename",
-      "when": "terminalFocus"
-    },
+    // Stop VS Code from capturing F1-F6 while a terminal is focused. The workbench
+    // defaults (F1=command palette, F5=debug, F6=focus-next-part, etc.) have no `when`
+    // clause, so they fire even in a terminal. Send the real xterm function-key escape
+    // sequences instead so TUI apps (vim, htop, mc) receive them. Only active on
+    // terminalFocus, so F1 still opens the command palette everywhere else.
+    { "key": "f1", "command": "workbench.action.terminal.sendSequence", "args": { "text": "\u001bOP" },   "when": "terminalFocus" },
+    { "key": "f2", "command": "workbench.action.terminal.sendSequence", "args": { "text": "\u001bOQ" },   "when": "terminalFocus" },
+    { "key": "f3", "command": "workbench.action.terminal.sendSequence", "args": { "text": "\u001bOR" },   "when": "terminalFocus" },
+    { "key": "f4", "command": "workbench.action.terminal.sendSequence", "args": { "text": "\u001bOS" },   "when": "terminalFocus" },
+    { "key": "f5", "command": "workbench.action.terminal.sendSequence", "args": { "text": "\u001b[15~" }, "when": "terminalFocus" },
+    { "key": "f6", "command": "workbench.action.terminal.sendSequence", "args": { "text": "\u001b[17~" }, "when": "terminalFocus" },
+    // f2 now passes through to the terminal, so terminal-tab rename moves to ctrl+shift+f2.
+    { "key": "ctrl+shift+f2", "command": "workbench.action.terminal.rename", "when": "terminalFocus" },
     // ctrl+w with an editor/tab open closes it (VS Code default); with NONE open, close the window.
     {
       "key": "ctrl+w",
